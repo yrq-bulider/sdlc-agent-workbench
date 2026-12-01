@@ -10,6 +10,8 @@ export interface AppConfig {
   dbPath: string;
   corsOrigin: string;
   llmMode: LlmMode;
+  /** full 评审模式下默认的返修轮次上限（ADR B3） */
+  reviewMaxRounds: number;
   openai: {
     apiKey: string;
     baseURL: string;
@@ -36,6 +38,7 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     dbPath: dbPath === ':memory:' ? dbPath : path.resolve(process.cwd(), dbPath),
     corsOrigin: overrides.corsOrigin ?? process.env.CORS_ORIGIN ?? '*',
     llmMode: mode,
+    reviewMaxRounds: overrides.reviewMaxRounds ?? int(process.env.REVIEW_MAX_ROUNDS, 2),
     openai: {
       apiKey: process.env.OPENAI_API_KEY ?? '',
       baseURL: process.env.OPENAI_BASE_URL ?? 'https://api.deepseek.com/v1',

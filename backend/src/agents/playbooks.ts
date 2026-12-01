@@ -14,6 +14,7 @@ export function buildSystemPrompt(definition: StageDefinition): string {
     '4. 每个文档块必须有唯一 id；图表块通过 diagramKey 引用 diagrams 数组中的图表。',
     '5. 每个设计/测试产物要写 sourceRefs，并用 traceLinks 建立与上游需求的追溯关系。',
     '6. 如果发现需求缺口，输出 blocking=true 的问题，并说明影响。',
+    '7. 如果输入中含 review，说明这是返修轮次：必须逐条处理 review.issues 中的问题，在 summary 中说明处理方式，只改必要部分，保持已有 ID 稳定。',
     '',
     `本阶段必须覆盖：${definition.requiredSlots.join('、')}。`,
     `质量检查：${definition.qualityChecks.join('；')}。`,
@@ -34,8 +35,20 @@ export function buildUserPrompt(input: StageInput): string {
     })),
   };
 
+  const reviewSection = input.review
+    ? [
+        `这是第 ${input.review.round} 轮返修。评审 Agent 提出了以下问题，必须逐条处理：`,
+        ...input.review.issues.map(
+          (issue, index) =>
+            `${index + 1}. [${issue.severity}] ${issue.location}：${issue.message}（建议：${issue.suggestion}）`,
+        ),
+        '',
+      ].join('\n')
+    : '';
+
   return [
     '下面是本阶段的输入。请生成 StageOutput JSON。',
+    ...(reviewSection ? ['', reviewSection] : []),
     '',
     '输入：',
     JSON.stringify(compact, null, 2),
