@@ -1,0 +1,24 @@
+# 统一换行符：仓库内一律 LF，检出时由 Git 自动转换
+* text=auto eol=lf
+
+# 源码
+*.ts   text
+*.tsx  text
+*.js   text
+*.json text
+*.md   text
+*.sql  text
+
+# Windows 脚本保留 CRLF
+*.bat  text eol=crlf
+*.cmd  text eol=crlf
+*.ps1  text eol=crlf
+
+# 二进制文件不做换行转换，也不参与 diff
+*.png  binary
+*.jpg  binary
+*.svg  text
+*.pdf  binary
+*.docx binary
+*.xlsx binary
+*.db   binary

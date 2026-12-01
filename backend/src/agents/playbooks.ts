@@ -1,0 +1,91 @@
+import type { StageDefinition } from '../domain/stages';
+import type { StageInput } from '../domain/types';
+
+export function buildSystemPrompt(definition: StageDefinition): string {
+  return [
+    '你是《软件工程》课程项目中的阶段智能体。',
+    `当前阶段：${definition.title}（${definition.key}）。`,
+    `阶段目标：${definition.description}`,
+    '',
+    '你必须遵守：',
+    '1. 只输出一个 JSON 对象，不要输出 Markdown 代码围栏或解释性前后缀。',
+    '2. 文档内容使用中文，需求/设计/测试条目必须有稳定 ID。',
+    '3. 只能基于输入中的项目简报、上游已批准产物和本轮人工补充写作；信息不足时输出 questions，不要编造。',
+    '4. 每个文档块必须有唯一 id；图表块通过 diagramKey 引用 diagrams 数组中的图表。',
+    '5. 每个设计/测试产物要写 sourceRefs，并用 traceLinks 建立与上游需求的追溯关系。',
+    '6. 如果发现需求缺口，输出 blocking=true 的问题，并说明影响。',
+    '',
+    `本阶段必须覆盖：${definition.requiredSlots.join('、')}。`,
+    `质量检查：${definition.qualityChecks.join('；')}。`,
+  ].join('\n');
+}
+
+function truncate(text: string, limit: number): string {
+  if (text.length <= limit) return text;
+  return `${text.slice(0, limit)}\n\n[内容过长，已截断]`;
+}
+
+export function buildUserPrompt(input: StageInput): string {
+  const compact = {
+    ...input,
+    upstream: input.upstream.map((artifact) => ({
+      ...artifact,
+      markdown: truncate(artifact.markdown, 6000),
+    })),
+  };
+
+  return [
+    '下面是本阶段的输入。请生成 StageOutput JSON。',
+    '',
+    '输入：',
+    JSON.stringify(compact, null, 2),
+    '',
+    '输出 JSON 结构：',
+    JSON.stringify(
+      {
+        stage: input.stage.key,
+        summary: '本轮做了什么，一段话',
+        artifacts: [
+          {
+            key: 'srs',
+            type: 'srs',
+            title: '需求规格说明书',
+            blocks: [
+              { id: 'b1', type: 'heading', level: 1, text: '需求规格说明书' },
+              { id: 'b2', type: 'paragraph', text: '正文' },
+              { id: 'b3', type: 'diagram', diagramKey: 'usecase' },
+              { id: 'b4', type: 'requirement', reqId: 'FR-001', text: '需求描述', priority: 'P0' },
+            ],
+            sourceRefs: ['FR-001'],
+          },
+        ],
+        diagrams: [
+          {
+            key: 'usecase',
+            type: 'mermaid',
+            title: '用例图',
+            source: 'flowchart LR\\n  U[用户] --> S[系统]',
+            sourceRefs: ['FR-001'],
+          },
+        ],
+        questions: [
+          {
+            id: 'Q-001',
+            text: '需要补充的信息',
+            why: '为什么问',
+            blocking: true,
+            options: ['选项 A', '选项 B'],
+            defaultAnswer: '选项 A',
+          },
+        ],
+        assumptions: [{ id: 'A-001', text: '假设', impact: '影响', source: '来源' }],
+        traceLinks: [{ from: 'UC-01', to: 'FR-001', relation: 'realizes' }],
+        changeRequests: [],
+        selfCheck: [{ id: 'C-001', label: '检查项', passed: true }],
+        sourceRefs: ['FR-001'],
+      },
+      null,
+      2,
+    ),
+  ].join('\n');
+}

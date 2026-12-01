@@ -1,0 +1,30 @@
+import type { AppConfig } from './config';
+import type { Database } from './db/database';
+import type { ArtifactRepo } from './db/artifactRepo';
+import type { ProjectRepo, StageRepo } from './db/projectStageRepo';
+import type {
+  ChangeRepo,
+  QuestionRepo,
+  ReviewRepo,
+  RunRepo,
+  TraceRepo,
+} from './db/workflowRepo';
+import type { AgentRunner } from './agents/agentRunner';
+import type { Orchestrator } from './services/orchestrator';
+import type { ImpactAnalyzer } from './services/impactAnalyzer';
+
+export interface AppContext {
+  config: AppConfig;
+  db: Database;
+  projects: ProjectRepo;
+  stages: StageRepo;
+  artifacts: ArtifactRepo;
+  questions: QuestionRepo;
+  traces: TraceRepo;
+  runs: RunRepo;
+  reviews: ReviewRepo;
+  changes: ChangeRepo;
+  agentRunner: AgentRunner;
+  impactAnalyzer: ImpactAnalyzer;
+  orchestrator: Orchestrator;
+}
