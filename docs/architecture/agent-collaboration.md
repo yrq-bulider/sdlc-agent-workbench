@@ -1,0 +1,397 @@
+# 多智能体协作与编排模型
+
+> 本文定义"智能体之间怎么对话、对话怎么存、自动跑怎么中断、任意环节怎么切入"四件事。
+> 所有实现必须以此为准，改动需同步更新本文。
+
+## 1. 设计原则
+
+| 原则 | 落地方式 |
+|---|---|
+| Agent 之间不直接调用 | 所有消息经编排器投递并落库，删掉任一 Agent 不影响其他 Agent |
+| 通信靠契约，不靠共享上下文 | Agent 只接受 `StageInput`、只产出 `StageOutput` 或 `AgentMessage` |
+| 对话有限、可审计 | 每个线程有 `max_rounds`，超限升级仲裁或转人工，不允许无限互评 |
+| 上下文可控 | 窗口保留最近 10 条，更早的压缩成 ≤200 字摘要，防止 token 线性膨胀 |
+| 人始终在环上 | 批准基线不可变；自动模式遇阻塞按策略暂停；干预走邮箱而非直接改库 |
+
+## 2. 角色与消息
+
+### 2.1 角色标识（`agent_key`）
+
+| 标识 | 职责 | 是否产出正文 |
+|---|---|---|
+| `initiation` | 立项与可行性 | 是 |
+| `requirements` | 需求分析（SRS、用例、NFR） | 是 |
+| `design` | 概要/详细设计（架构、模块、接口、数据） | 是 |
+| `test` | 测试计划与用例 | 是 |
+| `implementation` | 编码（产出文件树） | 是 |
+| `deployment` | 部署与运维手册 | 是 |
+| `reviewer` | 评审，只找问题不写正文 | 否 |
+| `arbitrator` | 仲裁，只裁决不重写 | 否 |
+| `orchestrator` | 编排器（代码，非 LLM） | 否 |
+| `human` | 人工干预 | 否 |
+
+### 2.2 消息类型（`kind`）
+
+| kind | 含义 | 典型流向 |
+|---|---|---|
+| `proposal` | 提交产物待评 | 生成方 → 评审方 |
+| `critique` | 问题清单（含严重度与建议） | 评审方 → 生成方 |
+| `revision` | 依据批评返修后的产物 | 生成方 → 评审方 |
+| `accept` | 通过 | 评审方 → 生成方 |
+| `reject` | 驳回（含理由） | 评审方 → 生成方 |
+| `escalate` | 升级到仲裁 | 任一 Agent → 仲裁方 |
+| `summary` | 上下文压缩摘要（不参与窗口计数） | 系统 → 系统 |
+| `directive` | 人工干预指令 | human → 编排器 |
+| `verdict` | 仲裁结论 | 仲裁方 → 编排器 |
+
+### 2.3 数据表
+
+```sql
+CREATE TABLE IF NOT EXISTS dialogue_threads (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  stage_key TEXT NOT NULL,
+  type TEXT NOT NULL,                            -- review | negotiation | arbitration
+  status TEXT NOT NULL DEFAULT 'open',           -- open | resolved | escalated | aborted
+  round INTEGER NOT NULL DEFAULT 0,
+  max_rounds INTEGER NOT NULL DEFAULT 2,
+  subject TEXT NOT NULL DEFAULT '',              -- 例：FR-007 缺少退款接口
+  artifact_id TEXT,
+  summary TEXT NOT NULL DEFAULT '',              -- 滚动摘要
+  summary_until_seq INTEGER NOT NULL DEFAULT 0,  -- 已压缩到的消息序号
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_threads_project_stage
+  ON dialogue_threads(project_id, stage_key, created_at);
+
+CREATE TABLE IF NOT EXISTS agent_messages (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  thread_id TEXT NOT NULL REFERENCES dialogue_threads(id) ON DELETE CASCADE,
+  stage_key TEXT NOT NULL,
+  run_id TEXT,                                   -- 人工干预无 run
+  seq INTEGER NOT NULL,                          -- 线程内自增，从 1 开始
+  from_agent TEXT NOT NULL,
+  to_agent TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  round INTEGER NOT NULL DEFAULT 1,
+  content TEXT NOT NULL DEFAULT '',              -- 一句话摘要，给人看
+  payload_json TEXT NOT NULL DEFAULT '{}',       -- 结构化正文
+  token_estimate INTEGER NOT NULL DEFAULT 0,
+  in_window INTEGER NOT NULL DEFAULT 1,          -- 0 表示已被摘要覆盖
+  created_at TEXT NOT NULL,
+  UNIQUE(thread_id, seq)
+);
+
+CREATE INDEX IF NOT EXISTS idx_messages_thread ON agent_messages(thread_id, seq);
+CREATE INDEX IF NOT EXISTS idx_messages_project_stage
+  ON agent_messages(project_id, stage_key, created_at);
+```
+
+### 2.4 `payload_json` 约定
+
+```jsonc
+// proposal / revision
+{ "artifactKeys": ["srs"], "runId": "run_xxx", "sourceRefs": ["FR-001"] }
+
+// critique
+{ "issues": [
+    { "severity": "high|medium|low", "location": "API-05",
+      "message": "FR-007 要求退款，设计无退款接口",
+      "evidence": ["FR-007", "API-05"],
+      "suggestion": "新增 POST /api/orders/:id/refund" }
+  ],
+  "source": "deterministic|llm" }
+
+// escalate
+{ "reason": "conflict|rounds_exhausted|mutual_reject", "threadId": "th_xxx" }
+
+// verdict
+{ "decision": "adopt_reviewer|adopt_generator|compromise|manual",
+  "rationale": "一句话理由", "confidence": 0.0-1.0,
+  "requiresHumanConfirm": true }
+
+// directive
+{ "kind": "edit_artifact|add_constraint|answer_question|change_request|force_skip|rollback",
+  "target": "artifact:srs#block:b12", "value": {} }
+```
+
+## 3. 上下文窗口与压缩
+
+### 3.1 组装公式
+
+```text
+context =
+  system_playbook
+  + project_brief_and_glossary
+  + approved_upstream
+  + thread.summary            // 历史压缩摘要
+  + last_10_messages          // in_window=1 且按 seq 取最近 10 条
+  + current_input
+```
+
+### 3.2 压缩算法
+
+1. 每次写入新消息后，统计 `in_window = 1` 的条数。
+2. 若超过 10，取最旧的 `n - 10` 条，连同 `thread.summary` 一起交给**压缩专用模型**（便宜快模型），产出 ≤200 字摘要。
+3. 更新 `dialogue_threads.summary` 与 `summary_until_seq`，把被压缩的消息 `in_window` 置 0。
+4. 追加一条 `kind='summary'` 的隐藏消息，记录压缩点，便于回放时显示"此处压缩了 N 条"。
+
+**幂等**：压缩以 `summary_until_seq` 为水位线，重复执行不会重复压缩。
+
+**失败降级**：压缩模型调用失败时，直接丢弃超窗消息并在 `summary` 追加 `[N 条历史消息因压缩失败已丢弃]`，不阻塞主流程。
+
+### 3.3 为什么是 10 条
+
+- 一轮完整评审批次约 3 条（proposal + critique + revision），10 条约等于 3 轮，正好覆盖 `max_rounds=2` 的全部往返。
+- 再往上加，边际收益低于 token 成本；再往下减，仲裁时看不到完整证据链。
+- 仲裁场景例外：仲裁方读取**线程全文**（不受窗口限制），但通过摘要 + 关键消息裁剪控制体量。
+
+## 4. 评审回环
+
+```text
+生成方 proposal
+  → 确定性校验（reviewer.ts，规则）
+      ├─ 有 high → critique(source=deterministic) → 生成方 revision → 回到确定性校验
+      └─ 无 high → LLM 语义评审
+            ├─ 有问题 → critique(source=llm) → revision → 重新确定性校验 + LLM 复审
+            └─ 无问题 → accept
+  轮次用尽仍未 accept → escalate
+```
+
+规则：
+
+- 返修输入只给 `high` + `medium`，`low` 只入库不返修。
+- `max_rounds = 2`；用尽后 `status = escalated`，进入仲裁或直接 `failed` 转人工。
+- 评审模型必须与生成模型不同（避免同模型自洽性偏差）。
+- `reviews` 表继续保留，作为"问题条目"的扁平视图；`agent_messages` 记录"对话过程"。两者通过 `run_id` 关联。
+
+## 5. 需求协商
+
+```text
+设计 Agent 发现需求缺口
+  → 产出 changeRequest 草案（kind=proposal，to=requirements，thread.type=negotiation）
+  → 需求 Agent 回应（kind=critique）：补充需求草案 + 影响面
+  → 编排器生成待确认项 → human 确认（C2：必须人工确认）
+      ├─ 确认 → 需求升版（新 artifact_version）→ 下游标 stale → 回写 traceLinks
+      └─ 拒绝 → 设计 Agent 带 assumption 继续，产物标注"待确认"
+```
+
+- 协商记录复用 `change_requests`，新增 `thread_id` 字段关联对话线程。
+- 需求升版走现有 `artifact_versions`，`change_summary` 写入"由设计阶段协商触发"。
+
+## 6. 仲裁
+
+### 6.1 触发条件
+
+1. 生成方对同一批评连续 2 轮 `reject`。
+2. 评审结论与生成方自检结论互斥。
+3. 同一问题在同一线程出现相反意见。
+
+### 6.2 裁决与效力
+
+- 输入：线程全文 + 相关产物 + 追溯边。
+- 输出：`verdict`，含 `decision` / `rationale` / `confidence`。
+- **效力：仅建议，`requiresHumanConfirm` 恒为 true**。人工确认后由编排器落地；未确认则流程停在该步。
+
+### 6.3 验收契约（借鉴 TeamFlow）
+
+仲裁结论与阶段验收结论必须满足：
+
+- 结论字段是枚举值（`pass` / `conditional` / `fail`），写在 payload 的固定键上；
+- 缺失或非法 → **视为 `fail` 并转人工**，不允许默认通过；
+- 不允许模型用自然语言自我评价替代结论字段。
+
+## 7. Autopilot 作业层
+
+### 7.1 数据表
+
+```sql
+CREATE TABLE IF NOT EXISTS autopilot_jobs (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  entry_mode TEXT NOT NULL,                          -- scratch | anchor | resume
+  anchor_stage TEXT,                                 -- 切入点，scratch 为空
+  target_stage TEXT NOT NULL DEFAULT 'implementation',
+  status TEXT NOT NULL DEFAULT 'queued',             -- queued|running|paused|blocked|failed|done|cancelled
+  on_blocking TEXT NOT NULL DEFAULT 'pause',         -- pause | assume | skip
+  plan_json TEXT NOT NULL DEFAULT '[]',              -- 补齐计划
+  cursor INTEGER NOT NULL DEFAULT 0,                 -- 当前步序，断点续跑依据
+  error TEXT,
+  created_at TEXT NOT NULL,
+  started_at TEXT,
+  finished_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS autopilot_steps (
+  id TEXT PRIMARY KEY,
+  job_id TEXT NOT NULL REFERENCES autopilot_jobs(id) ON DELETE CASCADE,
+  seq INTEGER NOT NULL,
+  stage_key TEXT NOT NULL,
+  action TEXT NOT NULL,                              -- backfill | forward | review | reproduce
+  status TEXT NOT NULL DEFAULT 'pending',            -- pending|running|done|failed|skipped|waiting_human
+  run_id TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  note TEXT,
+  created_at TEXT NOT NULL,
+  finished_at TEXT,
+  UNIQUE(job_id, seq)
+);
+
+CREATE INDEX IF NOT EXISTS idx_steps_job ON autopilot_steps(job_id, seq);
+```
+
+### 7.2 补齐计划生成
+
+给定 `anchor_stage`：
+
+1. 取全部阶段的 `order`，`anchor` 之前的按**逆序**生成 `backfill` 步骤，`anchor` 之后的按**正序**生成 `forward` 步骤。
+2. `anchor` 自身生成 `reproduce` 步骤（把用户提供的素材转成本系统产物格式）。
+3. 每步执行前检查：该阶段是否已 `approved` 且产物版本不旧于上游 → 跳过（幂等）。
+4. 计划落 `plan_json`，例如：
+
+```json
+[
+  { "seq": 1, "stage": "requirements", "action": "backfill" },
+  { "seq": 2, "stage": "design",       "action": "reproduce" },
+  { "seq": 3, "stage": "test",         "action": "forward" },
+  { "seq": 4, "stage": "implementation","action": "forward" }
+]
+```
+
+### 7.3 遇阻策略（`on_blocking`，默认 `pause`）
+
+| 策略 | 行为 |
+|---|---|
+| `pause` | 阻塞问题（`blocking=true`）出现即 `status=blocked`，等人工回答后从 `cursor` 续跑 |
+| `assume` | 用问题默认值填补并记 `assumption`，产物标"待确认"，继续跑 |
+| `skip` | 跳过该阶段，标 `status=skipped`，在最终报告里列为缺口 |
+
+> 默认混合策略：`blocking` 走 `pause`，非阻塞问题走 `assume`，由 `questions.blocking` 字段区分。
+
+### 7.4 断点续跑
+
+- 每步开始前写 `status=running` + `attempts+1`，结束写 `done`/`failed`。
+- 进程重启后扫描 `status in ('queued','running','blocked')` 的作业，从 `cursor` 继续。
+- 单步失败重试上限 3 次（含模型输出校验失败），超限 `failed` 并保留现场。
+
+## 8. 人工干预
+
+```sql
+CREATE TABLE IF NOT EXISTS interventions (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  job_id TEXT,
+  stage_key TEXT,
+  kind TEXT NOT NULL,             -- edit_artifact|add_constraint|answer_question|change_request|force_skip|rollback
+  payload_json TEXT NOT NULL DEFAULT '{}',
+  status TEXT NOT NULL DEFAULT 'pending',   -- pending|applied|rejected
+  applied_at TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_interventions_project
+  ON interventions(project_id, status, created_at);
+```
+
+**生效时机**：阶段边界 + 下一次模型调用前。编排器在每次 LLM 调用前消费 `status=pending` 的干预，按 `kind` 应用（注入约束、替换块、改状态），应用后置 `applied` 并写一条 `directive` 消息入对话线程。
+
+不做"打断正在进行的 LLM 调用"——SSE 流式中断收益低、复杂度高，且破坏可复现性。
+
+## 9. 阶段锚定与编码阶段
+
+### 9.1 阶段表调整
+
+新增 `implementation`（编码），插在 `test` 与 `deployment` 之间：
+
+| order | key | 标题 |
+|---|---|---|
+| 0 | `initiation` | 立项与可行性 |
+| 1 | `requirements` | 需求分析 |
+| 2 | `design` | 概要/详细设计 |
+| 3 | `test` | 测试 |
+| 4 | `implementation` | 编码实现 |
+| 5 | `deployment` | 部署与维护 |
+
+`implementation` 的上游为 `['design', 'test']`。
+
+### 9.2 反推产物的标记
+
+向上补齐（`backfill`）产出的产物一律带：
+
+```jsonc
+{ "inferred": true, "inferredFrom": "design", "confidence": 0.0-1.0 }
+```
+
+- 导出与评审视图必须显示"由设计反推，未经需求方确认"。
+- 门禁放宽：`inferred` 产物允许在未人工确认时继续推进，但项目最终状态标记 `incomplete_provenance`。
+
+### 9.3 编码产出（L2 校验）
+
+- 新增 artifact 类型 `codebase`，块类型 `file`：`{ id, type: "file", path, language, content }`。
+- 落盘位置：`exports/<projectId>/code/`（不入库，加入 `.gitignore`）。
+- 校验：`tsc --noEmit`（TS）、`node --check`（JS），失败自动修复 2 次；非 TS/JS 语言降级为仅生成。
+- 校验结果写入 `reviews`（`location` = 文件路径）。
+
+## 10. 与现有表的关系
+
+```text
+projects ─┬─ stages ──── artifacts ── artifact_versions
+          ├─ questions
+          ├─ trace_links
+          ├─ runs ─────── reviews
+          ├─ change_requests ──(thread_id)──┐
+          ├─ dialogue_threads ──────────────┴─ agent_messages
+          ├─ autopilot_jobs ── autopilot_steps
+          └─ interventions
+```
+
+- `runs` 仍是"一次模型调用"的审计单位；`agent_messages` 是"一次协作"的语义单位。
+- 一对多：一个 `run` 可产生多条消息（proposal 之后紧跟 summary 等）。
+- `change_requests` 新增 `thread_id` 列，其余不变。
+
+## 11. 迁移策略
+
+- 现有 `schema.ts` 使用 `CREATE TABLE IF NOT EXISTS`，新表直接追加即可。
+- `projects` 与 `change_requests` 需要 `ALTER TABLE ADD COLUMN`，用 `PRAGMA table_info` 检测列是否存在后按需执行（幂等）。
+- 本地 `data/app.db` 为演示库，允许重建；生产化后改用版本化迁移脚本。
+
+## 12. 风险与对策
+
+| 风险 | 对策 |
+|---|---|
+| 反推需求被当成真实需求 | `inferred` 标记 + 导出警告 + 门禁要求确认 |
+| 对话无限往返烧 token | `max_rounds=2` + 超限升级 + 窗口压缩 |
+| 仲裁黑箱 | 仅出建议，人工确认才生效，全程留消息 |
+| Autopilot 中途崩溃留下半成品 | 步骤级状态机 + `cursor` 续跑 + 单步幂等 |
+| 干预导致状态不一致 | 干预必须落库，应用后写 `directive` 消息，可回放 |
+| 编码产物不可运行 | L2 只保证语法/类型合法，最终可运行性由人工验证或后续 L3 |
+
+## 13. 已确认的决策（ADR 摘要）
+
+| 编号 | 决策 |
+|---|---|
+| A1 | 消息类型 9 种：proposal/critique/revision/accept/reject/escalate/summary/directive/verdict |
+| A2 | 窗口按消息条数计，10 条 |
+| A3 | 压缩用便宜快模型，摘要 ≤200 字 |
+| B1 | 确定性校验与 LLM 评审串联，high 优先返修 |
+| B2 | 返修输入给 high + medium |
+| B3 | 2 轮不通过 → 转人工，不允许带 high 批准 |
+| B4 | 评审模型必须与生成模型不同 |
+| C1 | 协商复用 `change_requests` + `thread_id` |
+| C2 | 需求升版必须人工确认 |
+| C3 | 未回答允许带 assumption 继续，标注待确认 |
+| D1 | 仲裁触发三条件：连续 2 轮驳回 / 结论互斥 / 意见相反 |
+| D2 | 仲裁仅建议，人工确认生效 |
+| E1 | 多模型按角色路由（生成 / 评审 / 仲裁 / 压缩） |
+| E2 | 需求升版后下游标 stale，不自动重跑 |
+| E3 | 对话回放只读接口先定契约（前端二期） |
+| F1 | mock 模式同样模拟完整对话链 |
+| F2 | feature 完成 = typecheck + test + 两个场景可跑 |
+| Q1 | 三种切入：scratch / anchor / 中途干预 |
+| Q2 | 编码产出 L2 |
+| Q3 | 遇阻混合策略：blocking 暂停、非阻塞用假设 |
+| Q4 | 编码优先 TS/JS，其他语言降级 L1 |
+| Q5 | 干预在阶段边界生效 |

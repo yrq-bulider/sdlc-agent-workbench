@@ -12,6 +12,8 @@ import {
   TraceRepo,
 } from './db/workflowRepo';
 import { AgentRunner } from './agents/agentRunner';
+import { DialogueRepo } from './db/dialogueRepo';
+import { DialogueWindow } from './services/dialogueWindow';
 import { ImpactAnalyzer } from './services/impactAnalyzer';
 import { Orchestrator } from './services/orchestrator';
 import type { AppContext } from './context';
@@ -23,6 +25,7 @@ import { questionRoutes } from './routes/questions';
 import { traceRoutes } from './routes/trace';
 import { changeRoutes } from './routes/changes';
 import { runRoutes } from './routes/runs';
+import { dialogueRoutes } from './routes/dialogue';
 
 export interface BuildAppOptions {
   dbPath?: string;
@@ -66,6 +69,8 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
   const runs = new RunRepo(db);
   const reviews = new ReviewRepo(db);
   const changes = new ChangeRepo(db);
+  const dialogue = new DialogueRepo(db);
+  const dialogueWindow = new DialogueWindow(dialogue);
   const agentRunner = new AgentRunner(config);
   const impactAnalyzer = new ImpactAnalyzer();
 
@@ -80,6 +85,8 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
     runs,
     reviews,
     changes,
+    dialogue,
+    dialogueWindow,
     agentRunner,
     impactAnalyzer,
     orchestrator: undefined as unknown as Orchestrator,
@@ -173,6 +180,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
   await traceRoutes(app, ctx);
   await changeRoutes(app, ctx);
   await runRoutes(app, ctx);
+  await dialogueRoutes(app, ctx);
 
   app.addHook('onClose', async () => {
     db.close();
