@@ -150,6 +150,14 @@ export interface StageInputAnswer {
   answer: string;
 }
 
+/** 返修轮次的评审意见，见 agent-collaboration.md 4. 评审回环 */
+export interface StageInputReview {
+  round: number;
+  /** 上一轮线程摘要，避免返修时丢失历史上下文 */
+  summary?: string;
+  issues: ReviewIssueInput[];
+}
+
 export interface StageInput {
   project: StageInputProject;
   upstream: StageInputUpstream[];
@@ -168,6 +176,7 @@ export interface StageInput {
     id: string;
     description: string;
   };
+  review?: StageInputReview;
 }
 
 export interface StageDetail {
@@ -209,6 +218,8 @@ export interface ReviewIssueInput {
   message: string;
   location: string;
   suggestion: string;
+  /** 语义评审给出的证据（需求 ID、接口 ID、块 ID 等），只进消息 payload，不入 reviews 表 */
+  evidence?: string[];
 }
 
 export interface QuestionDraftInput extends QuestionDraft {

@@ -14,6 +14,8 @@
 - 确定性评审（需求覆盖、设计落点、测试覆盖、图表引用）；
 - 追溯图、变更影响分析、下游 `stale` 标记；
 - 多智能体对话内核：对话线程、消息表、最近 10 条滑动窗口、超窗滚动摘要压缩；
+- 评审回环：`proposal → critique → revision → … → accept / escalate`，默认只记录、可按需开启语义评审与返修；
+- 语义评审 Agent：独立评审模型，只出问题清单不改稿；规则有 high 问题时跳过模型（省钱且避免误导）；
 - 对话只读回放接口（线程列表、线程详情、窗口与全量消息）；
 - JSON / Markdown 导出。
 
@@ -84,17 +86,22 @@ backend/
       mockAgent.ts          # 不依赖模型的确定性 Agent
       llmAgent.ts           # OpenAI 兼容调用
       agentRunner.ts        # 模式选择 + 输出校验
+      reviewerAgent.ts      # 语义评审 Agent（mock / LLM，只出问题不改稿）
+      jsonContent.ts        # 模型 JSON 容错解析
       normalize.ts          # 模型输出归一化
       playbooks.ts          # 系统提示词 / 输出结构
     services/
       orchestrator.ts       # 阶段运行、批准、问答、变更、导出
       contextBuilder.ts     # “上游产物 + 本轮输入”拼装
       dialogueWindow.ts     # 对话窗口、滚动摘要压缩
-      reviewer.ts           # 确定性评审
+      reviewer.ts           # 确定性评审规则
+      reviewLoop.ts         # 评审回环：critique → revision → accept / escalate
       impactAnalyzer.ts     # 追溯图影响分析
       markdown.ts           # 文档块 -> Markdown
     routes/                 # REST API
   tests/api.test.ts         # 全流程 API 测试
+  tests/dialogue.test.ts    # 对话窗口、压缩、回放接口
+  tests/reviewLoop.test.ts  # 评审回环：返修、升级、降级
 ```
 
 ## 核心流程
@@ -121,6 +128,21 @@ backend/
 - 问题、追溯边、评审问题；
 - token 用量、模型名、耗时。
 
+### 评审模式
+
+每个阶段 `run` 默认走 `record`，可用 body 参数切换：
+
+| 模式 | 行为 | 用途 |
+|---|---|---|
+| `off` | 不建对话线程 | 调试、批量重跑 |
+| `record`（默认） | 记录确定性评审的 proposal / critique / accept，不返修 | 低成本留痕，答辩时能回放"谁评审了什么" |
+| `full` | 无 high 问题时调用语义评审；有问题返修（默认 2 轮），用尽 `escalate` 升级仲裁 | 演示完整多智能体协作 |
+
+- 有阻塞问题时产物不完整，**不进入评审**；回答后重跑再评。
+- 返修会产生新的 `artifact_versions` 与一条 `runs` 记录；对话消息用 `run_id` 关联运行审计。
+- 语义评审模型由 `OPENAI_REVIEW_MODEL` 指定，建议与生成模型不同（避免同模型自洽性偏差）。
+- 评审模型不可用时降级为"无额外问题"，不阻塞主流程；返修调用失败则 `escalate`，不会把整个阶段标 `failed`。
+
 ## API 一览
 
 | 方法 | 路径 | 说明 |
@@ -133,7 +155,7 @@ backend/
 | PATCH | `/api/projects/:id` | 修改项目简报 |
 | DELETE | `/api/projects/:id` | 删除项目（级联删除） |
 | GET | `/api/projects/:id/stages/:stage` | 阶段详情：产物、问题、评审、可运行状态 |
-| POST | `/api/projects/:id/stages/:stage/run` | 运行阶段，body 可传 `instruction` |
+| POST | `/api/projects/:id/stages/:stage/run` | 运行阶段，body 可传 `instruction`、`reviewMode`（`off`/`record`/`full`）、`maxReviewRounds` |
 | POST | `/api/projects/:id/stages/:stage/approve` | 批准阶段 |
 | GET | `/api/projects/:id/artifacts` | 项目全部产物 |
 | GET | `/api/artifacts/:id` | 产物详情（含当前版本和全部版本） |
@@ -252,6 +274,7 @@ Invoke-RestMethod -Method Patch -Uri "$base/api/artifacts/$artifactId" -ContentT
 - 不依赖网络和 API Key；
 - 根据项目简报生成结构完整的需求、设计、测试、部署文档；
 - 设计阶段会故意抛出一个 blocking 问题，用来演示“设计发现需求缺口 → 补充 → 重跑”；
+- `reviewMode=full` 时会模拟“语义评审发现问题 → 返修 → 复审通过”，整条协作链离线可复现；
 - 适合课程演示、前端联调、自动化测试。
 
 ### OpenAI 兼容模式
@@ -261,6 +284,7 @@ Invoke-RestMethod -Method Patch -Uri "$base/api/artifacts/$artifactId" -ContentT
 - 通过 `OPENAI_BASE_URL` 接 DeepSeek / Qwen / OpenAI 等兼容接口；
 - 强制 JSON 输出；失败时去掉 `response_format` 再试一次；
 - 输出会经过 `normalize.ts` 归一化和 Zod 校验；
+- 语义评审走 `OPENAI_REVIEW_MODEL`（未配置时退回 `OPENAI_MODEL`，并在启动时打印自洽性偏差警告）；
 - 若模型输出不合法，会返回 500 并记录运行失败，不会写入半成品。
 
 ## 测试
@@ -274,15 +298,18 @@ npm test
 - 健康检查与项目创建；
 - 上游未批准时拒绝运行下游；
 - 立项 → 需求 → 设计（blocking 问题 → 回答 → 重跑）→ 测试 → 追溯 → 变更 → 导出；
-- 人工编辑创建新版本、恢复旧版本。
+- 人工编辑创建新版本、恢复旧版本；
+- 评审对话：record 模式记录 proposal / accept，full 模式跑通 critique → revision → accept；
+- 确定性 high 问题跳过语义评审、轮次用尽升级仲裁、评审模型故障降级。
 
 ## 当前未做（下一步）
 
+- 仲裁 Agent 的实际裁决与人工确认落地（当前只到 `escalate` 消息）；
+- 设计 ↔ 需求协商与需求自动升版；
+- Autopilot 作业层（断点续跑、干预邮箱）、阶段锚定与编码 Agent；
 - SSE/WebSocket 流式输出（目前 `run` 是同步返回，前端可轮询 `GET /api/runs/:id`）；
 - DOCX / PDF / XLSX 导出（当前是 JSON + Markdown）；
 - 用户认证、多租户、权限；
-- LLM 评审 Agent（当前是确定性评审，规则在 `reviewer.ts`）；
-- 编码 Agent、代码仓库集成、测试执行；
 - 前端工作台。
 
 ## 设计说明
@@ -300,6 +327,11 @@ npm test
 - 可以记录 `origin=human`，重跑时保护人工修改；
 - 可以按块类型映射到 DOCX 样式。
 
-### 为什么评审是确定性的
+### 为什么评审分两段
 
-MVP 阶段先保证“需求有没有设计落点、有没有测试覆盖、图表引用是否存在”这些硬规则。规则确定、可解释、不烧 token；后续再加 LLM 评审做语义一致性检查。
+先跑确定性规则，再决定要不要花模型调用：
+
+1. **确定性规则**（`reviewer.ts`）保底：需求有没有设计落点、有没有测试覆盖、图表引用是否存在、ID 是否重复。规则可解释、可复现、不烧 token。
+2. **语义评审**（`reviewerAgent.ts`）只在规则没有 `high` 问题时介入，查"需求写了退款、设计里没有退款接口"这类一致性问题。
+
+这不是为了省钱而妥协，而是评审分工：硬规则交给代码（永不懈怠、无自洽偏差），语义判断交给独立模型（只出问题不改稿，对应 Fagan 正式评审的角色分离）。规则先拦住 `high` 问题，也避免把明显残缺的产物送进模型、拿到一堆误报。

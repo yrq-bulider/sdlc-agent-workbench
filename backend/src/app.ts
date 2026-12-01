@@ -12,6 +12,11 @@ import {
   TraceRepo,
 } from './db/workflowRepo';
 import { AgentRunner } from './agents/agentRunner';
+import {
+  LlmSemanticReviewer,
+  MockSemanticReviewer,
+  type SemanticReviewer,
+} from './agents/reviewerAgent';
 import { DialogueRepo } from './db/dialogueRepo';
 import { DialogueWindow } from './services/dialogueWindow';
 import { ImpactAnalyzer } from './services/impactAnalyzer';
@@ -73,6 +78,10 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
   const dialogueWindow = new DialogueWindow(dialogue);
   const agentRunner = new AgentRunner(config);
   const impactAnalyzer = new ImpactAnalyzer();
+  const semanticReviewer: SemanticReviewer =
+    config.llmMode === 'openai' && config.openai.apiKey
+      ? new LlmSemanticReviewer(config)
+      : new MockSemanticReviewer();
 
   const ctx: AppContext = {
     config,
@@ -89,6 +98,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
     dialogueWindow,
     agentRunner,
     impactAnalyzer,
+    semanticReviewer,
     orchestrator: undefined as unknown as Orchestrator,
   };
 
@@ -104,6 +114,10 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
     changes,
     agentRunner,
     impactAnalyzer,
+    dialogue,
+    dialogueWindow,
+    semanticReviewer,
+    reviewMaxRounds: config.reviewMaxRounds,
   });
 
   const app = Fastify({

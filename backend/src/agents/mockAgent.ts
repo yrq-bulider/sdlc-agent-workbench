@@ -657,6 +657,38 @@ function buildDeployment(input: StageInput): StageOutput {
   };
 }
 
+/**
+ * 返修轮次：把评审意见逐条写进产物，模拟"按批评改稿"。
+ * 这样 mock 模式下也能跑出 proposal → critique → revision → accept 的完整链路（ADR F1）。
+ */
+function attachReviewResponse(output: StageOutput, review: StageInput['review']): StageOutput {
+  if (!review || review.issues.length === 0) return output;
+  const [first, ...rest] = output.artifacts;
+  if (!first) return output;
+
+  const blocks: Block[] = [
+    {
+      id: `review-h-${review.round}`,
+      type: 'heading',
+      level: 2,
+      text: `评审修订说明（第 ${review.round} 轮修订）`,
+    },
+    {
+      id: `review-l-${review.round}`,
+      type: 'list',
+      items: review.issues.map(
+        (issue) => `[${issue.severity}] ${issue.message} → 已处理：${issue.suggestion}`,
+      ),
+    },
+  ];
+
+  return {
+    ...output,
+    summary: `${output.summary}（已按评审意见修订 ${review.issues.length} 项）`,
+    artifacts: [{ ...first, blocks: [...first.blocks, ...blocks] }, ...rest],
+  };
+}
+
 export class MockStageAgent implements StageAgent {
   async run(definition: StageDefinition, input: StageInput): Promise<AgentResult> {
     let output: StageOutput;
@@ -681,7 +713,7 @@ export class MockStageAgent implements StageAgent {
     }
 
     return {
-      output,
+      output: attachReviewResponse(output, input.review),
       model: 'mock',
       inputTokens: 0,
       outputTokens: 0,

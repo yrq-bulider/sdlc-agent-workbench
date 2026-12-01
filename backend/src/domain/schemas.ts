@@ -165,9 +165,25 @@ export const UpdateProjectSchema = z.object({
   glossary: z.record(z.string(), z.string()).optional(),
 });
 
+export const ReviewIssueSchema = z.object({
+  severity: z.enum(['high', 'medium', 'low']),
+  message: z.string().min(1),
+  location: z.string().min(1),
+  suggestion: z.string().min(1),
+  evidence: z.array(z.string()).optional(),
+});
+
+/** 语义评审 Agent 的结构化输出（B1：确定性规则通过后才调用） */
+export const SemanticReviewResponseSchema = z.object({
+  issues: z.array(ReviewIssueSchema).default([]),
+});
+
 export const RunStageSchema = z.object({
   instruction: z.string().max(4000).optional(),
   changeRequestId: z.string().optional(),
+  /** off=不记录；record=只记录评审对话（默认）；full=语义评审 + 返修回环 */
+  reviewMode: z.enum(['off', 'record', 'full']).optional(),
+  maxReviewRounds: z.number().int().min(1).max(5).optional(),
 });
 
 export const ApproveStageSchema = z.object({

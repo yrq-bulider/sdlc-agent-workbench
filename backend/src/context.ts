@@ -10,6 +10,7 @@ import type {
   TraceRepo,
 } from './db/workflowRepo';
 import type { AgentRunner } from './agents/agentRunner';
+import type { SemanticReviewer } from './agents/reviewerAgent';
 import type { DialogueRepo } from './db/dialogueRepo';
 import type { DialogueWindow } from './services/dialogueWindow';
 import type { Orchestrator } from './services/orchestrator';
@@ -30,5 +31,6 @@ export interface AppContext {
   dialogueWindow: DialogueWindow;
   agentRunner: AgentRunner;
   impactAnalyzer: ImpactAnalyzer;
+  semanticReviewer: SemanticReviewer;
   orchestrator: Orchestrator;
 }

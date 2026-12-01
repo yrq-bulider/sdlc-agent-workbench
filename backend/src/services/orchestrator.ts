@@ -1,24 +1,29 @@
 import type { StageKey } from '../domain/stages';
 import { getStageDefinition, isStageKey, STAGE_DEFINITIONS } from '../domain/stages';
-import type { DiagramDraft } from '../domain/schemas';
+import type { DiagramDraft, StageOutput } from '../domain/schemas';
 import type {
   ArtifactDetail,
   ChangeRequest,
   Project,
   Question,
   ReviewIssue,
+  ReviewIssueInput,
   Run,
   Stage,
   StageDetail,
+  StageInput,
   TraceGraph,
   TraceLinkRecord,
 } from '../domain/types';
 import type { AgentRunner } from '../agents/agentRunner';
+import type { SemanticReviewer } from '../agents/reviewerAgent';
 import { buildStageInput } from './contextBuilder';
 import { reviewStageOutput } from './reviewer';
+import { ReviewLoop, type ReviewLoopResult, type ReviewMode } from './reviewLoop';
 import type { ImpactAnalyzer } from './impactAnalyzer';
 import type { ArtifactRepo } from '../db/artifactRepo';
 import type { ProjectRepo, StageRepo } from '../db/projectStageRepo';
+import type { DialogueRepo } from '../db/dialogueRepo';
 import type {
   ChangeRepo,
   QuestionRepo,
@@ -27,6 +32,7 @@ import type {
   TraceRepo,
 } from '../db/workflowRepo';
 import type { Database } from '../db/database';
+import type { DialogueWindow } from './dialogueWindow';
 import { conflict, notFound } from '../lib/errors';
 
 export interface OrchestratorDeps {
@@ -41,11 +47,18 @@ export interface OrchestratorDeps {
   changes: ChangeRepo;
   agentRunner: AgentRunner;
   impactAnalyzer: ImpactAnalyzer;
+  dialogue: DialogueRepo;
+  dialogueWindow: DialogueWindow;
+  semanticReviewer: SemanticReviewer;
+  /** full 模式下的默认返修轮次上限（ADR B3：2 轮） */
+  reviewMaxRounds: number;
 }
 
 export interface RunStageOptions {
   instruction?: string;
   changeRequestId?: string;
+  reviewMode?: ReviewMode | 'off';
+  maxReviewRounds?: number;
 }
 
 export interface RunStageResult {
@@ -55,6 +68,8 @@ export interface RunStageResult {
   questions: Question[];
   reviews: ReviewIssue[];
   blockingQuestions: Question[];
+  /** 本轮评审对话的结论；未进入评审（有阻塞问题 / reviewMode=off）时为 null */
+  review: ReviewLoopResult | null;
 }
 
 export interface ProjectDetail {
@@ -74,7 +89,15 @@ export interface ProjectDetail {
 }
 
 export class Orchestrator {
-  constructor(private readonly deps: OrchestratorDeps) {}
+  private readonly reviewLoop: ReviewLoop;
+
+  constructor(private readonly deps: OrchestratorDeps) {
+    this.reviewLoop = new ReviewLoop({
+      dialogue: deps.dialogue,
+      window: deps.dialogueWindow,
+      reviewer: deps.semanticReviewer,
+    });
+  }
 
   async runStage(
     projectId: string,
@@ -146,47 +169,118 @@ export class Orchestrator {
     });
     this.deps.stages.updateStatus(projectId, stageKey, 'running');
 
+    /** 每轮产物落库：版本、追溯、问题、评审条目 */
+    const persistRound = (output: StageOutput, issues: ReviewIssueInput[], runId: string) => {
+      this.deps.db.transaction(() => {
+        for (const draft of output.artifacts) {
+          this.deps.artifacts.saveDraft(projectId, stageKey, draft, output.diagrams, 'AI 生成');
+        }
+        this.deps.traces.replaceForStage(projectId, stageKey, output.traceLinks);
+        this.deps.questions.upsertMany(projectId, stageKey, output.questions);
+        this.deps.reviews.replaceForStage(projectId, stageKey, runId, issues);
+      });
+    };
+
     try {
       const result = await this.deps.agentRunner.run(definition, input);
       const reviewIssues = reviewStageOutput(stageKey, result.output, input.upstream);
 
-      this.deps.db.transaction(() => {
-        for (const draft of result.output.artifacts) {
-          this.deps.artifacts.saveDraft(
-            projectId,
-            stageKey,
-            draft,
-            result.output.diagrams,
-            'AI 生成',
-          );
-        }
+      this.deps.runs.finish(run.id, {
+        output: result.output,
+        inputTokens: result.inputTokens,
+        outputTokens: result.outputTokens,
+      });
+      persistRound(result.output, reviewIssues, run.id);
 
-        this.deps.traces.replaceForStage(projectId, stageKey, result.output.traceLinks);
-        this.deps.questions.upsertMany(projectId, stageKey, result.output.questions);
-        this.deps.reviews.replaceForStage(projectId, stageKey, run.id, reviewIssues);
+      const reviewMode: ReviewMode | 'off' = options.reviewMode ?? 'record';
+      const blockingAfter = this.deps.questions.openBlocking(projectId, stageKey);
+      let review: ReviewLoopResult | null = null;
 
-        const blockingAfter = this.deps.questions.openBlocking(projectId, stageKey);
-        this.deps.stages.updateStatus(
+      // 有阻塞问题时产物不完整，不进入评审（回答后重跑再评）
+      if (reviewMode !== 'off' && blockingAfter.length === 0 && result.output.artifacts.length > 0) {
+        review = await this.reviewLoop.execute({
+          mode: reviewMode,
           projectId,
           stageKey,
-          blockingAfter.length > 0 ? 'awaiting_answers' : 'awaiting_approval',
-        );
-        this.deps.runs.finish(run.id, {
-          output: result.output,
-          inputTokens: result.inputTokens,
-          outputTokens: result.outputTokens,
-        });
-      });
+          subject: `${definition.title} · ${result.output.artifacts[0]?.title ?? '阶段产物'}`,
+          maxRounds: options.maxReviewRounds ?? this.deps.reviewMaxRounds,
+          initial: {
+            runId: run.id,
+            round: 1,
+            summary: result.output.summary,
+            artifactKeys: result.output.artifacts.map((artifact) => artifact.key),
+            issues: reviewIssues,
+          },
+          materials: { output: result.output, upstream: input.upstream },
+          persistIssues: (issues, runId) =>
+            this.deps.reviews.replaceForStage(projectId, stageKey, runId, issues),
+          ...(reviewMode === 'full'
+            ? {
+                revise: async ({ round, critique, context }) => {
+                  const revisionInput: StageInput = {
+                    ...input,
+                    human: {
+                      ...input.human,
+                      instruction: [
+                        input.human.instruction,
+                        `第 ${round} 轮返修：请逐条处理评审意见，只改必要部分，保持已有 ID 稳定。`,
+                      ]
+                        .filter((part): part is string => Boolean(part))
+                        .join('\n'),
+                    },
+                    review: {
+                      round,
+                      issues: critique,
+                      ...(context.summary ? { summary: context.summary } : {}),
+                    },
+                  };
 
-      const updatedRun = this.deps.runs.get(run.id) as Run;
-      const blockingQuestions = this.deps.questions.openBlocking(projectId, stageKey);
+                  const revisionRun = this.deps.runs.create({
+                    projectId,
+                    stageKey,
+                    agent: definition.agent,
+                    model: this.deps.agentRunner.mode,
+                    input: revisionInput,
+                  });
+                  const revision = await this.deps.agentRunner.run(definition, revisionInput);
+                  this.deps.runs.finish(revisionRun.id, {
+                    output: revision.output,
+                    inputTokens: revision.inputTokens,
+                    outputTokens: revision.outputTokens,
+                  });
+
+                  const issues = reviewStageOutput(stageKey, revision.output, input.upstream);
+                  persistRound(revision.output, issues, revisionRun.id);
+
+                  return {
+                    runId: revisionRun.id,
+                    round,
+                    summary: revision.output.summary,
+                    artifactKeys: revision.output.artifacts.map((artifact) => artifact.key),
+                    issues,
+                    materials: { output: revision.output, upstream: input.upstream },
+                  };
+                },
+              }
+            : {}),
+        });
+      }
+
+      const blockingFinal = this.deps.questions.openBlocking(projectId, stageKey);
+      this.deps.stages.updateStatus(
+        projectId,
+        stageKey,
+        blockingFinal.length > 0 ? 'awaiting_answers' : 'awaiting_approval',
+      );
+
       return {
-        run: updatedRun,
+        run: this.deps.runs.get(run.id) as Run,
         stage: this.deps.stages.get(projectId, stageKey) as Stage,
         artifacts: this.deps.artifacts.listByStage(projectId, stageKey),
         questions: this.deps.questions.listByStage(projectId, stageKey),
         reviews: this.deps.reviews.listByStage(projectId, stageKey),
-        blockingQuestions,
+        blockingQuestions: blockingFinal,
+        review,
       };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
