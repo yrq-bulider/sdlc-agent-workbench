@@ -13,6 +13,8 @@
 - 文档人工编辑、版本、恢复；
 - 确定性评审（需求覆盖、设计落点、测试覆盖、图表引用）；
 - 追溯图、变更影响分析、下游 `stale` 标记；
+- 多智能体对话内核：对话线程、消息表、最近 10 条滑动窗口、超窗滚动摘要压缩；
+- 对话只读回放接口（线程列表、线程详情、窗口与全量消息）；
 - JSON / Markdown 导出。
 
 ## 技术栈
@@ -68,12 +70,14 @@ backend/
       stages.ts             # 五阶段定义、门禁、顺序
       schemas.ts            # Zod Schema（Agent 输出/请求体）
       types.ts              # 领域类型
+      dialogue.ts           # 对话线程 / 消息 / 角色类型
     db/
-      database.ts           # node:sqlite 连接、事务
+      database.ts           # node:sqlite 连接、事务、幂等迁移
       schema.ts             # 建表 SQL
       projectStageRepo.ts   # 项目/阶段仓储
       artifactRepo.ts       # 产物/版本仓储
       workflowRepo.ts       # 问题/追溯/运行/评审/变更仓储
+      dialogueRepo.ts       # 对话线程与消息仓储
       seed.ts               # 样例项目
     agents/
       types.ts              # StageAgent 接口
@@ -85,6 +89,7 @@ backend/
     services/
       orchestrator.ts       # 阶段运行、批准、问答、变更、导出
       contextBuilder.ts     # “上游产物 + 本轮输入”拼装
+      dialogueWindow.ts     # 对话窗口、滚动摘要压缩
       reviewer.ts           # 确定性评审
       impactAnalyzer.ts     # 追溯图影响分析
       markdown.ts           # 文档块 -> Markdown
@@ -143,6 +148,8 @@ backend/
 | POST | `/api/change-requests/:id/apply` | 应用变更：把受影响阶段标为 stale |
 | GET | `/api/projects/:id/export` | 导出 JSON 文档包 |
 | GET | `/api/projects/:id/export/markdown` | 导出合并 Markdown |
+| GET | `/api/projects/:id/dialogue` | 对话线程列表，可按 `stage`、`type` 过滤 |
+| GET | `/api/threads/:id` | 线程详情：摘要、窗口消息、全量消息 |
 | GET | `/api/runs/:id` | 单次运行记录（输入/输出/耗时） |
 
 ### 常见 409 错误码

@@ -124,9 +124,105 @@ CREATE TABLE IF NOT EXISTS change_requests (
   reason TEXT,
   impact_json TEXT,
   status TEXT NOT NULL DEFAULT 'analyzed',
+  thread_id TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_changes_project ON change_requests(project_id, created_at);
+
+-- 多智能体协作：对话线程、消息、Autopilot 作业、人工干预
+-- 设计见 docs/architecture/agent-collaboration.md
+
+CREATE TABLE IF NOT EXISTS dialogue_threads (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  stage_key TEXT NOT NULL,
+  type TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open',
+  round INTEGER NOT NULL DEFAULT 0,
+  max_rounds INTEGER NOT NULL DEFAULT 2,
+  subject TEXT NOT NULL DEFAULT '',
+  artifact_id TEXT,
+  summary TEXT NOT NULL DEFAULT '',
+  summary_until_seq INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_threads_project_stage
+  ON dialogue_threads(project_id, stage_key, created_at);
+
+CREATE TABLE IF NOT EXISTS agent_messages (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  thread_id TEXT NOT NULL REFERENCES dialogue_threads(id) ON DELETE CASCADE,
+  stage_key TEXT NOT NULL,
+  run_id TEXT,
+  seq INTEGER NOT NULL,
+  from_agent TEXT NOT NULL,
+  to_agent TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  round INTEGER NOT NULL DEFAULT 1,
+  content TEXT NOT NULL DEFAULT '',
+  payload_json TEXT NOT NULL DEFAULT '{}',
+  token_estimate INTEGER NOT NULL DEFAULT 0,
+  in_window INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  UNIQUE(thread_id, seq)
+);
+
+CREATE INDEX IF NOT EXISTS idx_messages_thread ON agent_messages(thread_id, seq);
+CREATE INDEX IF NOT EXISTS idx_messages_project_stage
+  ON agent_messages(project_id, stage_key, created_at);
+
+CREATE TABLE IF NOT EXISTS autopilot_jobs (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  entry_mode TEXT NOT NULL,
+  anchor_stage TEXT,
+  target_stage TEXT NOT NULL DEFAULT 'implementation',
+  status TEXT NOT NULL DEFAULT 'queued',
+  on_blocking TEXT NOT NULL DEFAULT 'pause',
+  plan_json TEXT NOT NULL DEFAULT '[]',
+  cursor INTEGER NOT NULL DEFAULT 0,
+  error TEXT,
+  created_at TEXT NOT NULL,
+  started_at TEXT,
+  finished_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_jobs_project ON autopilot_jobs(project_id, status);
+
+CREATE TABLE IF NOT EXISTS autopilot_steps (
+  id TEXT PRIMARY KEY,
+  job_id TEXT NOT NULL REFERENCES autopilot_jobs(id) ON DELETE CASCADE,
+  seq INTEGER NOT NULL,
+  stage_key TEXT NOT NULL,
+  action TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  run_id TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  note TEXT,
+  created_at TEXT NOT NULL,
+  finished_at TEXT,
+  UNIQUE(job_id, seq)
+);
+
+CREATE INDEX IF NOT EXISTS idx_steps_job ON autopilot_steps(job_id, seq);
+
+CREATE TABLE IF NOT EXISTS interventions (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  job_id TEXT,
+  stage_key TEXT,
+  kind TEXT NOT NULL,
+  payload_json TEXT NOT NULL DEFAULT '{}',
+  status TEXT NOT NULL DEFAULT 'pending',
+  applied_at TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_interventions_project
+  ON interventions(project_id, status, created_at);
 `;
