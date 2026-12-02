@@ -6,6 +6,8 @@ CREATE TABLE IF NOT EXISTS projects (
   goals_json TEXT NOT NULL DEFAULT '[]',
   constraints_json TEXT NOT NULL DEFAULT '{}',
   glossary_json TEXT NOT NULL DEFAULT '{}',
+  entry_mode TEXT NOT NULL DEFAULT 'scratch',
+  anchor_stage TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -31,6 +33,8 @@ CREATE TABLE IF NOT EXISTS artifacts (
   title TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'draft',
   current_version_id TEXT,
+  inferred INTEGER NOT NULL DEFAULT 0,
+  inferred_confirmed_at TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   UNIQUE(project_id, stage_key, key)

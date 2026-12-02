@@ -300,21 +300,27 @@ CREATE INDEX IF NOT EXISTS idx_steps_job ON autopilot_steps(job_id, seq);
 
 ### 7.2 补齐计划生成
 
-给定 `anchor_stage`：
+F7 已把"计划"独立成纯函数（`domain/anchoring.ts#buildCompletionPlan`，见 §9.4），Autopilot 不再自己算顺序，只消费它的输出：
 
-1. 取全部阶段的 `order`，`anchor` 之前的按**逆序**生成 `backfill` 步骤，`anchor` 之后的按**正序**生成 `forward` 步骤。
-2. `anchor` 自身生成 `reproduce` 步骤（把用户提供的素材转成本系统产物格式）。
-3. 每步执行前检查：该阶段是否已 `approved` 且产物版本不旧于上游 → 跳过（幂等）。
-4. 计划落 `plan_json`，例如：
+1. 计划阶段按 `order` 正序给出 `action`：锚点之前无产物 → `infer`（反推）；锚点与下游 → `run`；已批准 → `reuse`；前置未就绪 → `blocked`。
+2. 作业层把 `infer` / `run` 转成 `autopilot_steps`，逐条执行；`reuse` 直接跳过（天然幂等）。
+3. 每步执行前再查一次：该阶段是否已 `approved` 且产物版本不旧于上游 → 跳过。
+4. 计划落 `plan_json`，与 `GET /api/projects/:id/plan` 同构，例如：
 
 ```json
-[
-  { "seq": 1, "stage": "requirements", "action": "backfill" },
-  { "seq": 2, "stage": "design",       "action": "reproduce" },
-  { "seq": 3, "stage": "test",         "action": "forward" },
-  { "seq": 4, "stage": "implementation","action": "forward" }
-]
+{
+  "anchorStage": "design",
+  "next": "requirements",
+  "steps": [
+    { "stageKey": "requirements", "action": "infer",  "direction": "upstream" },
+    { "stageKey": "design",       "action": "run",    "direction": "anchor" },
+    { "stageKey": "test",         "action": "run",    "direction": "downstream" },
+    { "stageKey": "deployment",   "action": "run",    "direction": "downstream" }
+  ]
+}
 ```
+
+> `infer` 步骤跑完后产物带 `inferred=1`，作业必须停在"待确认"而不是继续往下跑 —— 否则反推内容会被下游当事实用（§9.2）。
 
 ### 7.3 遇阻策略（`on_blocking`，默认 `pause`）
 
@@ -374,14 +380,17 @@ CREATE INDEX IF NOT EXISTS idx_interventions_project
 
 ### 9.2 反推产物的标记
 
-向上补齐（`backfill`）产出的产物一律带：
+向上补齐（反推）产出的产物一律带 `inferred = 1`，人工确认后写入 `inferred_confirmed_at`：
 
-```jsonc
-{ "inferred": true, "inferredFrom": "design", "confidence": 0.0-1.0 }
-```
+| 列 | 类型 | 含义 |
+|---|---|---|
+| `inferred` | `INTEGER NOT NULL DEFAULT 0` | 由锚点产物反推得到 |
+| `inferred_confirmed_at` | `TEXT` | 人工确认时间；为空表示未确认 |
 
-- 导出与评审视图必须显示"由设计反推，未经需求方确认"。
-- 门禁放宽：`inferred` 产物允许在未人工确认时继续推进，但项目最终状态标记 `incomplete_provenance`。
+- 反推依据写在 `StageInput.inference`（`mode=reverse` / `anchorStage` / `basis` / `sources`），锚点已有产物时 `basis=anchor-artifacts`，只有项目简报时 `basis=project-brief`，两种情况风险不同，提示词也要求逐条标注来源。
+- **门禁收紧为"未确认不能批准"**（比原方案的"允许推进但标 incomplete_provenance"更严）：`POST .../approve` 遇到未确认反推产物返回 `409 INFERRED_NEEDS_CONFIRM`，确认接口 `POST .../stages/:stage/confirm-inferred`。理由见 §12 第一条风险 —— 只要允许"带病推进"，反推需求迟早会被下游当成事实。
+- 重新生成会清空 `inferred_confirmed_at`：内容变了，上一次确认不再有效。
+- 阶段详情暴露 `reverseInference` 与 `pendingInferredCount`，前端二期直接据此渲染"待确认"角标。
 
 ### 9.3 编码产出（L2 校验）
 
@@ -389,6 +398,29 @@ CREATE INDEX IF NOT EXISTS idx_interventions_project
 - 落盘位置：`exports/<projectId>/code/`（不入库，加入 `.gitignore`）。
 - 校验：`tsc --noEmit`（TS）、`node --check`（JS），失败自动修复 2 次；非 TS/JS 语言降级为仅生成。
 - 校验结果写入 `reviews`（`location` = 文件路径）。
+
+### 9.4 补齐计划的实现约定（F7）
+
+**数据列**：`projects.entry_mode`（`scratch` / `anchor` / `intervention`）+ `projects.anchor_stage`；建表与 `ensureColumns` 两条路径都补齐，老库可原地升级。
+
+**纯函数优先**：`domain/anchoring.ts#buildCompletionPlan` 只读项目、阶段状态、产物，不写库、不调模型。计划因此可以在任何界面预览、在测试里直接断言 —— 自动化要能被解释，才敢让它跑。
+
+**计划语义**：每个阶段给一个 `action`
+
+| action | 含义 |
+|---|---|
+| `reuse` | 已批准，直接作为下游依据 |
+| `infer` | 位于锚点上游且无产物，由锚点产物（或项目简报）反推，需人工确认 |
+| `run` | 前置就绪，正常生成 |
+| `blocked` | 前置未就绪 |
+
+同时给出 `direction`（`upstream` / `anchor` / `downstream` / `main`）、`next`、`counts`、`requiresConfirmation`、`blockers`。`plannedRunnable()` 是 F8 Autopilot 的唯一输入，两者通过这层解耦。
+
+**编排器联动**：`runStage` 在反推阶段跳过 `UPSTREAM_NOT_APPROVED` 检查，`approveStage` 同样跳过上游检查但要求反推已确认 —— 上游那道坎被"人工确认"替换，而不是被取消。`isReverseInference()` 是唯一判据（`order < anchorOrder`），避免多处各写一份规则。
+
+**锚点变更保护**：锚点下游已有批准阶段时，`PUT /api/projects/:id/anchor` 返回 `409 ANCHOR_CONFLICT`。改锚点意味着下游产物失去依据，不能静默进行。
+
+**边界**：F7 只负责"算得清、标得准、卡得住"，真正连续把上下游跑完属于 F8。这条边界让 F7 可以被 8 个单测完全覆盖。
 
 ## 10. 与现有表的关系
 

@@ -1,6 +1,6 @@
 import type { StageKey } from '../domain/stages';
 import type { DialogueThread } from '../domain/dialogue';
-import { getStageDefinition, isStageKey, STAGE_DEFINITIONS } from '../domain/stages';
+import { getStageDefinition, getStageOrder, isStageKey, STAGE_DEFINITIONS } from '../domain/stages';
 import type { DiagramDraft, StageOutput } from '../domain/schemas';
 import type {
   ArtifactDetail,
@@ -13,6 +13,7 @@ import type {
   Stage,
   StageDetail,
   StageInput,
+  StageInputInference,
   TraceGraph,
   TraceLinkRecord,
 } from '../domain/types';
@@ -109,6 +110,37 @@ export class Orchestrator {
     });
   }
 
+  /** 锚点模式下，位于锚点之前且未批准的阶段走"反推"（ADR Q1） */
+  private isReverseInference(project: Project, order: number): boolean {
+    if (project.entryMode !== 'anchor' || !project.anchorStage) return false;
+    return order < getStageOrder(project.anchorStage);
+  }
+
+  /** 反推依据：锚点已有产物优先，否则退回已批准上游 + 项目简报 */
+  private buildInference(
+    project: Project,
+    upstreamArtifacts: ArtifactDetail[],
+  ): StageInputInference {
+    const anchorStage = project.anchorStage as StageKey;
+    const anchorArtifacts = this.deps.artifacts
+      .listByStage(project.id, anchorStage)
+      .filter((artifact) => artifact.currentVersion);
+    const sourceArtifacts = anchorArtifacts.length > 0 ? anchorArtifacts : upstreamArtifacts;
+
+    return {
+      mode: 'reverse',
+      anchorStage,
+      basis: anchorArtifacts.length > 0 ? 'anchor-artifacts' : 'project-brief',
+      sources: sourceArtifacts.map((artifact) => ({
+        stageKey: artifact.stageKey,
+        artifactKey: artifact.key,
+        title: artifact.title,
+        version: artifact.currentVersion?.version ?? 0,
+        markdown: artifact.currentVersion?.markdown ?? '',
+      })),
+    };
+  }
+
   async runStage(
     projectId: string,
     stageKey: string,
@@ -126,7 +158,11 @@ export class Orchestrator {
     const missingUpstream = definition.requiredUpstream.filter((key) => {
       return this.deps.stages.get(projectId, key)?.status !== 'approved';
     });
-    if (missingUpstream.length > 0) {
+
+    // 锚点模式下的上游阶段：允许在"上游未批准"的情况下运行，产物将由锚点反推（ADR Q1）
+    const reverseInference = this.isReverseInference(project, definition.order);
+
+    if (!reverseInference && missingUpstream.length > 0) {
       throw conflict('UPSTREAM_NOT_APPROVED', '上游阶段尚未批准，不能运行本阶段', {
         missingUpstream,
       });
@@ -144,9 +180,17 @@ export class Orchestrator {
         .listByStage(projectId, key)
         .filter((artifact) => artifact.status === 'approved' && artifact.currentVersion),
     );
-    if (definition.requiredUpstream.length > 0 && upstreamArtifacts.length === 0) {
+    if (
+      !reverseInference &&
+      definition.requiredUpstream.length > 0 &&
+      upstreamArtifacts.length === 0
+    ) {
       throw conflict('UPSTREAM_EMPTY', '上游阶段没有已批准的产物');
     }
+
+    const inference = reverseInference
+      ? this.buildInference(project, upstreamArtifacts)
+      : undefined;
 
     const answeredQuestions = this.deps.questions.answeredByStage(projectId, stageKey);
     const changeRequest = options.changeRequestId
@@ -168,6 +212,7 @@ export class Orchestrator {
       ...(changeRequest
         ? { changeRequest: { id: changeRequest.id, description: changeRequest.description } }
         : {}),
+      ...(inference ? { inference } : {}),
     });
 
     const run = this.deps.runs.create({
@@ -181,9 +226,12 @@ export class Orchestrator {
 
     /** 每轮产物落库：版本、追溯、问题、评审条目 */
     const persistRound = (output: StageOutput, issues: ReviewIssueInput[], runId: string) => {
+      const summary = reverseInference ? '反推生成（待人工确认）' : 'AI 生成';
       this.deps.db.transaction(() => {
         for (const draft of output.artifacts) {
-          this.deps.artifacts.saveDraft(projectId, stageKey, draft, output.diagrams, 'AI 生成');
+          this.deps.artifacts.saveDraft(projectId, stageKey, draft, output.diagrams, summary, {
+            inferred: reverseInference,
+          });
         }
         this.deps.traces.replaceForStage(projectId, stageKey, output.traceLinks);
         this.deps.questions.upsertMany(projectId, stageKey, output.questions);
@@ -330,11 +378,15 @@ export class Orchestrator {
     if (!definition) throw notFound(`未知阶段：${stageKey}`);
     const stage = this.deps.stages.get(projectId, stageKey);
     if (!stage) throw notFound('阶段不存在');
+    const project = this.deps.projects.get(projectId);
+    if (!project) throw notFound('项目不存在');
 
     const missingUpstream = definition.requiredUpstream.filter((key) => {
       return this.deps.stages.get(projectId, key)?.status !== 'approved';
     });
-    if (missingUpstream.length > 0) {
+    // 反推阶段的上游本身也是反推产物，不能要求"上游已批准"，改为要求"反推已确认"
+    const reverseInference = this.isReverseInference(project, definition.order);
+    if (!reverseInference && missingUpstream.length > 0) {
       throw conflict('UPSTREAM_NOT_APPROVED', '上游阶段尚未批准，不能批准本阶段', {
         missingUpstream,
       });
@@ -363,6 +415,20 @@ export class Orchestrator {
     const artifacts = this.deps.artifacts.listByStage(projectId, stageKey);
     if (artifacts.length === 0) {
       throw conflict('NO_ARTIFACTS', '本阶段还没有可批准的产物');
+    }
+
+    // 反推产物必须人工确认才能作为依据（ADR Q1），否则等于让模型编造需求
+    const pendingInferred = artifacts.filter(
+      (artifact) => artifact.inferred && !artifact.inferredConfirmedAt,
+    );
+    if (pendingInferred.length > 0) {
+      throw conflict('INFERRED_NEEDS_CONFIRM', '存在未确认的反推产物，确认后才能批准', {
+        artifacts: pendingInferred.map((artifact) => ({
+          id: artifact.id,
+          key: artifact.key,
+          title: artifact.title,
+        })),
+      });
     }
 
     const highIssues = this.deps.reviews
@@ -452,6 +518,8 @@ export class Orchestrator {
       (key) => this.deps.stages.get(projectId, key)?.status !== 'approved',
     );
     const blocking = this.deps.questions.openBlocking(projectId, stageKey);
+    const reverseInference = this.isReverseInference(project, definition.order);
+    const stageArtifacts = this.deps.artifacts.listByStage(projectId, stageKey);
 
     return {
       project,
@@ -464,16 +532,20 @@ export class Orchestrator {
         requiredSlots: definition.requiredSlots,
         qualityChecks: definition.qualityChecks,
       },
-      artifacts: this.deps.artifacts.listByStage(projectId, stageKey),
+      artifacts: stageArtifacts,
       questions: this.deps.questions.listByStage(projectId, stageKey),
       reviews: this.deps.reviews.listByStage(projectId, stageKey),
       traceLinks: this.deps.traces.listByStage(projectId, stageKey),
       latestRun: this.deps.runs.listByStage(projectId, stageKey, 1)[0] ?? null,
       canRun:
-        missingUpstream.length === 0 &&
+        (reverseInference || missingUpstream.length === 0) &&
         stage.status !== 'running' &&
         blocking.length === 0,
       missingUpstream,
+      reverseInference,
+      pendingInferredCount: stageArtifacts.filter(
+        (artifact) => artifact.inferred && !artifact.inferredConfirmedAt,
+      ).length,
       openBlockingQuestions: blocking,
     };
   }

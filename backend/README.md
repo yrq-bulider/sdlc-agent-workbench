@@ -21,6 +21,9 @@
 - 语义评审 Agent：独立评审模型，只出问题清单不改稿；规则有 high 问题时跳过模型（省钱且避免误导）；
 - 模型路由：按角色（`generate` / `review` / `arbitrate` / `negotiate` / `compress`）分配模型与供应商，支持按阶段覆盖生成模型；Agent 不再读环境变量，换模型只改配置；
 - 路由可见性：`GET /api/models` 输出角色 → 模型映射、供应商、是否配置 Key、阶段覆盖与自洽性告警（Key 不外泄）；
+- 阶段锚定：创建项目时指定 `anchorStage`（切入点），或在运行中 `PUT /api/projects/:id/anchor` 改锚点；锚点上游由锚点产物**反推**补齐，下游顺序补齐；
+- 补齐计划：`GET /api/projects/:id/plan` 用纯函数算出每阶段该 `reuse` / `infer` / `run` 还是 `blocked`，并给出 `next`、待确认清单与阻塞项（Autopilot 的唯一输入）；
+- 反推门禁：反推产物带 `inferred` 标记，未人工确认（`confirm-inferred`）不能批准该阶段，重新生成会作废上次确认；
 - 对话只读回放接口（线程列表、线程详情、窗口与全量消息）；
 - JSON / Markdown 导出。
 
@@ -128,6 +131,7 @@ backend/
   tests/negotiation.test.ts # 需求协商：开线程、应答、确认升版、拒绝、裁决门禁
   tests/arbitration.test.ts # 仲裁：建议不生效、契约违规、人工覆写、触发归类
   tests/modelRouter.test.ts # 模型路由：角色优先级、旧变量兼容、阶段覆盖、缺 Key、压缩降级
+  tests/anchoring.test.ts   # 阶段锚定：补齐计划、反推产物确认门禁、锚点冲突
 ```
 
 ## 核心流程
@@ -221,6 +225,9 @@ backend/
 | GET | `/api/threads/:id/arbitration` | 单线程的触发归类、仲裁建议原文、是否已裁决 |
 | POST | `/api/threads/:id/arbitrate` | 请求仲裁 Agent 出建议（只写消息，不改状态） |
 | POST | `/api/threads/:id/arbitration/confirm` | 人工确认/覆写建议，body `{accept, comment, verdict}` |
+| GET | `/api/projects/:id/plan` | 补齐计划：每阶段的 `action`（`reuse`/`infer`/`run`/`blocked`）、`next`、待确认清单、阻塞项 |
+| PUT | `/api/projects/:id/anchor` | 设置或清除锚点（切入点），body `{stageKey: "design" \| null}`；下游已批准时返回 `ANCHOR_CONFLICT` |
+| POST | `/api/projects/:id/stages/:stage/confirm-inferred` | 人工确认该阶段的反推产物（未确认不能批准该阶段） |
 | GET | `/api/runs/:id` | 单次运行记录（输入/输出/耗时） |
 
 ### 常见 409 错误码
@@ -241,6 +248,9 @@ backend/
 | `THREAD_NOT_ESCALATED` | 线程没有升级，不需要仲裁 |
 | `VERDICT_REQUIRED` | 不采纳建议时必须给人工裁决结论 |
 | `ANSWER_REQUIRED` | 回答为空且未使用默认值 |
+| `INFERRED_NEEDS_CONFIRM` | 本阶段产物是反推得到的，必须人工确认后才能批准 |
+| `ANCHOR_CONFLICT` | 锚点下游已有批准阶段，改锚点会让其失去依据 |
+| `NO_INFERRED_ARTIFACTS` | 本阶段没有反推产物，无需确认 |
 
 ## 用 PowerShell 跑一遍
 

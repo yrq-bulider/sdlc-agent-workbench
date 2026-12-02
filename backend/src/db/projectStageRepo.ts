@@ -1,6 +1,7 @@
 import type { CreateProjectInput, UpdateProjectInput } from '../domain/schemas';
 import { STAGE_DEFINITIONS, type StageKey, type StageStatus } from '../domain/stages';
 import type { Project, Stage } from '../domain/types';
+import type { EntryMode } from '../domain/types';
 import type { Database } from './database';
 import { newId, nowIso } from '../lib/validation';
 
@@ -11,6 +12,8 @@ interface ProjectRow {
   goals_json: string;
   constraints_json: string;
   glossary_json: string;
+  entry_mode: string | null;
+  anchor_stage: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -42,6 +45,8 @@ function mapProject(row: ProjectRow): Project {
     goals: parseJson<string[]>(row.goals_json, []),
     constraints: parseJson<Record<string, unknown>>(row.constraints_json, {}),
     glossary: parseJson<Record<string, string>>(row.glossary_json, {}),
+    entryMode: (row.entry_mode as Project['entryMode']) ?? 'scratch',
+    anchorStage: (row.anchor_stage as StageKey | null) ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -65,6 +70,7 @@ export class ProjectRepo {
 
   create(input: CreateProjectInput): Project {
     const timestamp = nowIso();
+    const anchorStage = input.anchorStage ?? null;
     const project: Project = {
       id: newId(),
       name: input.name,
@@ -72,6 +78,8 @@ export class ProjectRepo {
       goals: input.goals,
       constraints: input.constraints,
       glossary: input.glossary,
+      entryMode: anchorStage ? 'anchor' : 'scratch',
+      anchorStage,
       createdAt: timestamp,
       updatedAt: timestamp,
     };
@@ -80,8 +88,9 @@ export class ProjectRepo {
       this.db.raw
         .prepare(
           `INSERT INTO projects
-            (id, name, one_liner, goals_json, constraints_json, glossary_json, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+            (id, name, one_liner, goals_json, constraints_json, glossary_json,
+             entry_mode, anchor_stage, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           project.id,
@@ -90,6 +99,8 @@ export class ProjectRepo {
           JSON.stringify(project.goals),
           JSON.stringify(project.constraints),
           JSON.stringify(project.glossary),
+          project.entryMode,
+          project.anchorStage,
           project.createdAt,
           project.updatedAt,
         );
@@ -152,6 +163,16 @@ export class ProjectRepo {
       );
 
     return next;
+  }
+
+  /** 设置锚点（entryMode=anchor）或清除锚点（scratch） */
+  setAnchor(id: string, anchorStage: StageKey | null, entryMode: EntryMode): Project | null {
+    this.db.raw
+      .prepare(
+        'UPDATE projects SET anchor_stage = ?, entry_mode = ?, updated_at = ? WHERE id = ?',
+      )
+      .run(anchorStage, entryMode, nowIso(), id);
+    return this.get(id);
   }
 
   delete(id: string): boolean {

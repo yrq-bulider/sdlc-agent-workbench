@@ -16,6 +16,7 @@ export function buildSystemPrompt(definition: StageDefinition): string {
     '6. 如果发现需求缺口，输出 blocking=true 的问题，并说明影响。',
     '7. 如果输入中含 review，说明这是返修轮次：必须逐条处理 review.issues 中的问题，在 summary 中说明处理方式，只改必要部分，保持已有 ID 稳定。',
     '8. 如果你发现的是上游（通常是需求）文档本身的缺失，不要在本阶段编造上游内容：写进 changeRequests，系统会开启与上游 Agent 的协商，由人工确认后才升版。',
+    '9. 如果输入中含 inference（mode=reverse），说明本阶段产物由下游锚点产物反推得到：必须以 inference.sources 为依据，逐条标注可追溯的来源；依据中没有的事实不得写入，只能作为 assumptions 并说明需人工确认。',
     '',
     `本阶段必须覆盖：${definition.requiredSlots.join('、')}。`,
     `质量检查：${definition.qualityChecks.join('；')}。`,

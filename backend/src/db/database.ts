@@ -31,6 +31,14 @@ export class Database {
       ['response_json', 'TEXT'],
     ]);
     this.ensureColumns('dialogue_threads', [['target_stage', 'TEXT']]);
+    this.ensureColumns('projects', [
+      ['entry_mode', "TEXT NOT NULL DEFAULT 'scratch'"],
+      ['anchor_stage', 'TEXT'],
+    ]);
+    this.ensureColumns('artifacts', [
+      ['inferred', 'INTEGER NOT NULL DEFAULT 0'],
+      ['inferred_confirmed_at', 'TEXT'],
+    ]);
   }
 
   /** 逐列检查后补列，可重复执行；表不存在时直接跳过（由 SCHEMA_SQL 负责建表） */

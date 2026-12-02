@@ -2,6 +2,14 @@ import type { Block, DiagramDraft, QuestionDraft, TraceLink } from './schemas';
 import type { NegotiationResponse } from './negotiation';
 import type { StageKey, StageStatus } from './stages';
 
+/**
+ * 项目切入方式（ADR Q1）：
+ * - scratch：从立项开始顺序推进
+ * - anchor：指定锚点阶段，上游反推、下游补齐
+ * - intervention：运行中人工插入干预（F8 落地）
+ */
+export type EntryMode = 'scratch' | 'anchor' | 'intervention';
+
 export interface Project {
   id: string;
   name: string;
@@ -9,6 +17,9 @@ export interface Project {
   goals: string[];
   constraints: Record<string, unknown>;
   glossary: Record<string, string>;
+  entryMode: EntryMode;
+  /** 锚点阶段：entryMode=anchor 时有效 */
+  anchorStage: StageKey | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -35,6 +46,9 @@ export interface Artifact {
   title: string;
   status: ArtifactStatus;
   currentVersionId: string | null;
+  /** 由下游产物反推得到（锚点模式的向上补齐），必须人工确认后才能作为下游依据 */
+  inferred: boolean;
+  inferredConfirmedAt: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -166,6 +180,16 @@ export interface StageInputReview {
   issues: ReviewIssueInput[];
 }
 
+/** 反推轮次：上游产物由锚点阶段产物（或项目简报）反推得到，必须标注依据与假设 */
+export interface StageInputInference {
+  mode: 'reverse';
+  /** 用户指定的锚点阶段 */
+  anchorStage: StageKey;
+  /** 反推依据：锚点已有产物，或仅有项目简报 */
+  basis: 'anchor-artifacts' | 'project-brief';
+  sources: StageInputUpstream[];
+}
+
 export interface StageInput {
   project: StageInputProject;
   upstream: StageInputUpstream[];
@@ -185,6 +209,7 @@ export interface StageInput {
     description: string;
   };
   review?: StageInputReview;
+  inference?: StageInputInference;
 }
 
 export interface StageDetail {
@@ -205,6 +230,10 @@ export interface StageDetail {
   latestRun: Run | null;
   canRun: boolean;
   missingUpstream: StageKey[];
+  /** 本阶段是否处于"由锚点反推"状态（锚点模式的上游阶段） */
+  reverseInference: boolean;
+  /** 未人工确认的反推产物数量，>0 时不能批准 */
+  pendingInferredCount: number;
   openBlockingQuestions: Question[];
 }
 

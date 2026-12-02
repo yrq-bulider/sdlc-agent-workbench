@@ -1,4 +1,10 @@
-import type { ArtifactDetail, Project, Question, StageInput } from '../domain/types';
+import type {
+  ArtifactDetail,
+  Project,
+  Question,
+  StageInput,
+  StageInputInference,
+} from '../domain/types';
 import type { StageDefinition } from '../domain/stages';
 
 export interface BuildStageInputOptions {
@@ -8,6 +14,7 @@ export interface BuildStageInputOptions {
   answeredQuestions: Question[];
   instruction?: string;
   changeRequest?: { id: string; description: string };
+  inference?: StageInputInference;
 }
 
 export function buildStageInput(options: BuildStageInputOptions): StageInput {
@@ -48,5 +55,6 @@ export function buildStageInput(options: BuildStageInputOptions): StageInput {
       template: `${definition.title}：围绕 ${definition.requiredSlots.join('、')} 展开；必须满足：${definition.qualityChecks.join('；')}。`,
     },
     ...(options.changeRequest ? { changeRequest: options.changeRequest } : {}),
+    ...(options.inference ? { inference: options.inference } : {}),
   };
 }
