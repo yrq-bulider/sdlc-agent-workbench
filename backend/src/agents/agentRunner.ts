@@ -6,14 +6,15 @@ import { StageOutputSchema } from '../domain/schemas';
 import type { AgentResult, StageAgent } from './types';
 import { createMockAgent } from './mockAgent';
 import { LlmStageAgent } from './llmAgent';
+import { RoleModelRouter, type ModelRouter } from './modelRouter';
 
 export class AgentRunner implements StageAgent {
   private readonly delegate: StageAgent;
   readonly mode: 'mock' | 'openai';
 
-  constructor(config: AppConfig) {
+  constructor(config: AppConfig, router?: ModelRouter) {
     if (config.llmMode === 'openai' && config.openai.apiKey) {
-      this.delegate = new LlmStageAgent(config);
+      this.delegate = new LlmStageAgent(router ?? new RoleModelRouter(config));
       this.mode = 'openai';
     } else {
       if (config.llmMode === 'openai' && !config.openai.apiKey) {

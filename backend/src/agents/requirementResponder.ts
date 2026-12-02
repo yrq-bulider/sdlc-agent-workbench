@@ -1,10 +1,10 @@
-import OpenAI from 'openai';
-import type { AppConfig } from '../config';
+import type OpenAI from 'openai';
 import type { ThreadContext } from '../domain/dialogue';
 import type { NegotiationResponse, RequirementOperation } from '../domain/negotiation';
 import { NegotiationResponseSchema } from '../domain/negotiation';
 import type { StageKey } from '../domain/stages';
 import { parseJsonContent } from './jsonContent';
+import type { ModelRouter } from './modelRouter';
 
 /**
  * 上游（需求）Agent 的协商应答者。
@@ -128,41 +128,34 @@ function buildUserPrompt(request: NegotiationRequest): string {
   ].join('\n');
 }
 
-/** 真实模型应答（模型路由在 F6 统一收敛，这里先用生成模型） */
+/** 真实模型应答：走 negotiate 角色模型（可与生成模型不同） */
 export class LlmRequirementResponder implements RequirementResponder {
   readonly name = 'llm-responder';
-  private readonly client: OpenAI;
 
-  constructor(private readonly config: AppConfig) {
-    if (!config.openai.apiKey) {
-      throw new Error('需求协商应答需要配置 OPENAI_API_KEY');
-    }
-    this.client = new OpenAI({
-      apiKey: config.openai.apiKey,
-      baseURL: config.openai.baseURL,
-    });
-  }
+  constructor(private readonly router: ModelRouter) {}
 
   async respond(request: NegotiationRequest): Promise<NegotiationResponse> {
+    const target = this.router.resolve('negotiate');
+
     const base = {
-      model: this.config.openai.model,
+      model: target.model,
       messages: [
         { role: 'system' as const, content: buildSystemPrompt() },
         { role: 'user' as const, content: buildUserPrompt(request) },
       ],
-      temperature: 0.2,
-      max_tokens: 2000,
+      temperature: target.temperature,
+      max_tokens: Math.min(target.maxTokens, 2000),
     };
 
     let completion: OpenAI.Chat.ChatCompletion;
     try {
-      completion = await this.client.chat.completions.create({
+      completion = await target.client.chat.completions.create({
         ...base,
         response_format: { type: 'json_object' },
       });
     } catch {
       // 部分 OpenAI 兼容服务不支持 response_format
-      completion = await this.client.chat.completions.create(base);
+      completion = await target.client.chat.completions.create(base);
     }
 
     const content = completion.choices[0]?.message?.content ?? '';

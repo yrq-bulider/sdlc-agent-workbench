@@ -1,5 +1,4 @@
-import OpenAI from 'openai';
-import type { AppConfig } from '../config';
+import type OpenAI from 'openai';
 import type { Block, StageOutput } from '../domain/schemas';
 import type { StageKey } from '../domain/stages';
 import type { ThreadContext } from '../domain/dialogue';
@@ -7,6 +6,7 @@ import type { ReviewIssueInput, StageInputUpstream } from '../domain/types';
 import { SemanticReviewResponseSchema } from '../domain/schemas';
 import { renderMarkdown } from '../services/markdown';
 import { parseJsonContent } from './jsonContent';
+import type { ModelRouter } from './modelRouter';
 
 /**
  * 语义评审 Agent（B1：确定性规则无 high 问题后才调用）。
@@ -147,49 +147,36 @@ function buildReviewUserPrompt(request: SemanticReviewRequest): string {
   ].join('\n');
 }
 
-/** 真实模型评审：使用独立评审模型（ADR B4） */
+/** 真实模型评审：使用独立评审模型（ADR B4，由 RoleModelRouter 保证角色隔离） */
 export class LlmSemanticReviewer implements SemanticReviewer {
   readonly name = 'llm-semantic';
-  private readonly client: OpenAI;
 
-  constructor(private readonly config: AppConfig) {
-    if (!config.openai.apiKey) {
-      throw new Error('语义评审需要配置 OPENAI_API_KEY');
-    }
-    if (config.openai.reviewModel === config.openai.model) {
-      console.warn(
-        '[reviewer] 评审模型与生成模型相同（%s），存在自洽性偏差风险（ADR B4），建议配置 OPENAI_REVIEW_MODEL。',
-        config.openai.model,
-      );
-    }
-    this.client = new OpenAI({
-      apiKey: config.openai.apiKey,
-      baseURL: config.openai.baseURL,
-    });
-  }
+  constructor(private readonly router: ModelRouter) {}
 
   async review(request: SemanticReviewRequest): Promise<ReviewIssueInput[]> {
+    const target = this.router.resolve('review', { stageKey: request.stageKey });
+
     const messages: OpenAI.Chat.ChatCompletionMessageParam[] = [
       { role: 'system', content: buildReviewSystemPrompt() },
       { role: 'user', content: buildReviewUserPrompt(request) },
     ];
 
     const base = {
-      model: this.config.openai.reviewModel,
+      model: target.model,
       messages,
-      temperature: 0.1,
-      max_tokens: 2000,
+      temperature: target.temperature,
+      max_tokens: Math.min(target.maxTokens, 2000),
     };
 
     let completion: OpenAI.Chat.ChatCompletion;
     try {
-      completion = await this.client.chat.completions.create({
+      completion = await target.client.chat.completions.create({
         ...base,
         response_format: { type: 'json_object' },
       });
     } catch {
       // 部分 OpenAI 兼容服务不支持 response_format
-      completion = await this.client.chat.completions.create(base);
+      completion = await target.client.chat.completions.create(base);
     }
 
     const content = completion.choices[0]?.message?.content ?? '';

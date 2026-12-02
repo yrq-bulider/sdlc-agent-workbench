@@ -440,7 +440,7 @@ projects ─┬─ stages ──── artifacts ── artifact_versions
 | C3 | 未回答允许带 assumption 继续，标注待确认 |
 | D1 | 仲裁触发三条件：连续 2 轮驳回 / 结论互斥 / 意见相反 |
 | D2 | 仲裁仅建议，人工确认生效 |
-| E1 | 多模型按角色路由（生成 / 评审 / 仲裁 / 压缩） |
+| E1 | 多模型按角色路由（生成 / 评审 / 仲裁 / 协商 / 压缩），支持供应商与阶段覆盖 |
 | E2 | 需求升版后下游标 stale，不自动重跑 |
 | E3 | 对话回放只读接口先定契约（前端二期） |
 | F1 | mock 模式同样模拟完整对话链 |
@@ -450,3 +450,28 @@ projects ─┬─ stages ──── artifacts ── artifact_versions
 | Q3 | 遇阻混合策略：blocking 暂停、非阻塞用假设 |
 | Q4 | 编码优先 TS/JS，其他语言降级 L1 |
 | Q5 | 干预在阶段边界生效 |
+
+## 14. 模型路由实现约定（F6）
+
+**角色划分**（`AgentRole`）：`generate` / `review` / `arbitrate` / `negotiate` / `compress`。前四个分别对应生成、语义评审、仲裁、协商应答；`compress` 是 §3.2 上下文压缩的执行者，F2 时只有确定性实现，F6 接入真实模型。
+
+**接口边界**：Agent 只调用 `ModelRouter.resolve(role, { stageKey? })`，拿到 `ModelTarget`（`client` / `model` / 温度 / 输出上限 / 供应商标签）。Agent 代码里不再出现任何 `process.env` 或具体型号 —— 换模型只改配置，不改 Agent。
+
+**解析优先级**（高 → 低）：
+
+1. `LLM_MODEL_<ROLE>`（`LLM_MODEL_REVIEW` 等）
+2. 旧变量 `OPENAI_REVIEW_MODEL` / `OPENAI_ARBITRATION_MODEL`（兼容升级前的部署）
+3. 全局 `OPENAI_MODEL`
+
+温度与输出上限同理，按角色有默认值（评审 0.1 / 2000，仲裁 0.1 / 2000，压缩 0.2 / 600），可用 `LLM_TEMPERATURE_<ROLE>`、`LLM_MAX_TOKENS_<ROLE>` 覆盖。
+
+**供应商隔离**：`LLM_BASE_URL_<ROLE>` + `LLM_API_KEY_<ROLE>` 允许不同角色走不同厂商（例如 DeepSeek 生成 + Qwen 评审）。客户端按 `(baseURL, apiKey)` 复用，同角色重复解析不会重复建连接池。
+
+**阶段覆盖**：`LLM_STAGE_MODEL_<STAGE>` 只作用于 `generate`，例如 `LLM_STAGE_MODEL_DESIGN=deepseek-reasoner`。解析结果里 `source` 标明 `role` 还是 `stage-override`，写入 `runs.model` 的是实际模型，不是 `mock/openai` 模式名。
+
+**失败语义**：
+
+- 角色缺 Key → `resolve` 阶段抛 `503 LLM_NOT_CONFIGURED`（带 role / model / baseURL），不阻止进程启动，其它角色仍可用；
+- 压缩器自身故障 → 内部退回确定性压缩（§3.2），**不丢历史**。这与 §3.2「压缩失败丢弃并标注」是两层兜底：外层是窗口，内层是压缩器。
+
+**可见性**：`GET /api/models` 输出全部角色、供应商、是否配置 Key、阶段覆盖与告警；`GET /api/models/:role` 查单个角色。Key 永不出现在响应里。评审/仲裁与生成同模型时，启动日志与 `warnings` 都会给出自洽性偏差提示（ADR B4）。
