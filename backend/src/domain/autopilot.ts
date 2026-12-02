@@ -268,6 +268,26 @@ export type InterventionKind = 'directive' | 'add_constraint' | 'force_skip';
 
 export type InterventionStatus = 'pending' | 'applied' | 'rejected';
 
+/**
+ * 运行阶段时，这些错误码不是"系统坏了"，而是"有人得先做点事"。
+ * 作业遇到它们应当 blocked 等人，而不是 failed 终止。
+ */
+const WAITABLE_RUN_CODES = new Set([
+  'BLOCKING_QUESTIONS',
+  'ANSWER_REQUIRED',
+  'INFERRED_NEEDS_CONFIRM',
+  'PENDING_NEGOTIATION',
+  'ESCALATED_UNRESOLVED',
+  'UNRESOLVED_REVIEW_ISSUES',
+  'UPSTREAM_NOT_APPROVED',
+  'STAGE_NOT_READY',
+  'NO_ARTIFACTS',
+]);
+
+export function isWaitableRunError(code: string): boolean {
+  return WAITABLE_RUN_CODES.has(code);
+}
+
 export interface Intervention {
   id: string;
   projectId: string;

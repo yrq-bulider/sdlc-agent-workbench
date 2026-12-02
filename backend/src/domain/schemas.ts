@@ -208,14 +208,12 @@ export const ApproveStageSchema = z.object({
   comment: z.string().max(2000).optional(),
 });
 
-export const AnswerQuestionSchema = z
-  .object({
-    answer: z.string().max(4000).optional(),
-    useDefault: z.boolean().default(false),
-  })
-  .refine((value) => value.useDefault || Boolean(value.answer?.trim()), {
-    message: 'answer 不能为空，或设置 useDefault=true',
-  });
+// 空答案不在这里拦：交给编排器统一抛 ANSWER_REQUIRED，
+// 避免同一个规则在 Schema 与 Service 各写一遍（前端按错误码做引导）。
+export const AnswerQuestionSchema = z.object({
+  answer: z.string().max(4000).optional(),
+  useDefault: z.boolean().default(false),
+});
 
 export const PatchArtifactSchema = z.object({
   blocks: z.array(BlockSchema).min(1),
