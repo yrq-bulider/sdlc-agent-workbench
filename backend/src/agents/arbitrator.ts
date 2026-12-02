@@ -1,10 +1,10 @@
-import OpenAI from 'openai';
-import type { AppConfig } from '../config';
+import type OpenAI from 'openai';
 import type { AgentMessage, DialogueThread } from '../domain/dialogue';
 import type { ArbitrationTrigger } from '../domain/arbitration';
 import { VERDICT_LABELS, issueKey } from '../domain/arbitration';
 import type { ReviewIssueInput } from '../domain/types';
 import { parseJsonContent } from './jsonContent';
+import type { ModelRouter } from './modelRouter';
 
 /**
  * 仲裁 Agent。
@@ -171,41 +171,34 @@ function buildUserPrompt(request: ArbitrationRequest): string {
   ].join('\n');
 }
 
-/** 真实模型仲裁：默认使用独立模型（可与评审模型不同，见 F6 路由） */
+/** 真实模型仲裁：使用 arbitrate 角色模型，与生成模型分离（见 F6 路由） */
 export class LlmArbitrator implements Arbitrator {
   readonly name = 'llm-arbitrator';
-  private readonly client: OpenAI;
 
-  constructor(private readonly config: AppConfig) {
-    if (!config.openai.apiKey) {
-      throw new Error('仲裁需要配置 OPENAI_API_KEY');
-    }
-    this.client = new OpenAI({
-      apiKey: config.openai.apiKey,
-      baseURL: config.openai.baseURL,
-    });
-  }
+  constructor(private readonly router: ModelRouter) {}
 
   async arbitrate(request: ArbitrationRequest): Promise<unknown> {
+    const target = this.router.resolve('arbitrate');
+
     const base = {
-      model: this.config.openai.arbitrationModel,
+      model: target.model,
       messages: [
         { role: 'system' as const, content: buildSystemPrompt() },
         { role: 'user' as const, content: buildUserPrompt(request) },
       ],
-      temperature: 0.1,
-      max_tokens: 2000,
+      temperature: target.temperature,
+      max_tokens: Math.min(target.maxTokens, 2000),
     };
 
     let completion: OpenAI.Chat.ChatCompletion;
     try {
-      completion = await this.client.chat.completions.create({
+      completion = await target.client.chat.completions.create({
         ...base,
         response_format: { type: 'json_object' },
       });
     } catch {
       // 部分 OpenAI 兼容服务不支持 response_format
-      completion = await this.client.chat.completions.create(base);
+      completion = await target.client.chat.completions.create(base);
     }
 
     const content = completion.choices[0]?.message?.content ?? '';

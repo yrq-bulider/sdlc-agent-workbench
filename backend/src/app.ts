@@ -12,6 +12,8 @@ import {
   TraceRepo,
 } from './db/workflowRepo';
 import { AgentRunner } from './agents/agentRunner';
+import { RoleModelRouter } from './agents/modelRouter';
+import { LlmCompressor } from './agents/compressorAgent';
 import {
   LlmSemanticReviewer,
   MockSemanticReviewer,
@@ -24,7 +26,7 @@ import {
 } from './agents/requirementResponder';
 import { LlmArbitrator, MockArbitrator, type Arbitrator } from './agents/arbitrator';
 import { DialogueRepo } from './db/dialogueRepo';
-import { DialogueWindow } from './services/dialogueWindow';
+import { DeterministicCompressor, DialogueWindow } from './services/dialogueWindow';
 import { ImpactAnalyzer } from './services/impactAnalyzer';
 import { NegotiationService } from './services/negotiation';
 import { ArbitrationService } from './services/arbitration';
@@ -41,6 +43,7 @@ import { runRoutes } from './routes/runs';
 import { dialogueRoutes } from './routes/dialogue';
 import { negotiationRoutes } from './routes/negotiations';
 import { arbitrationRoutes } from './routes/arbitration';
+import { modelRoutes } from './routes/models';
 
 export interface BuildAppOptions {
   dbPath?: string;
@@ -85,17 +88,20 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
   const reviews = new ReviewRepo(db);
   const changes = new ChangeRepo(db);
   const dialogue = new DialogueRepo(db);
-  const dialogueWindow = new DialogueWindow(dialogue);
-  const agentRunner = new AgentRunner(config);
+  const modelRouter = new RoleModelRouter(config);
+  const llmAvailable = config.llmMode === 'openai' && Boolean(config.openai.apiKey);
+  const dialogueWindow = new DialogueWindow(
+    dialogue,
+    llmAvailable ? new LlmCompressor(modelRouter) : new DeterministicCompressor(),
+  );
+  const agentRunner = new AgentRunner(config, modelRouter);
   const impactAnalyzer = new ImpactAnalyzer();
-  const semanticReviewer: SemanticReviewer =
-    config.llmMode === 'openai' && config.openai.apiKey
-      ? new LlmSemanticReviewer(config)
-      : new MockSemanticReviewer();
-  const requirementResponder: RequirementResponder =
-    config.llmMode === 'openai' && config.openai.apiKey
-      ? new LlmRequirementResponder(config)
-      : new MockRequirementResponder();
+  const semanticReviewer: SemanticReviewer = llmAvailable
+    ? new LlmSemanticReviewer(modelRouter)
+    : new MockSemanticReviewer();
+  const requirementResponder: RequirementResponder = llmAvailable
+    ? new LlmRequirementResponder(modelRouter)
+    : new MockRequirementResponder();
   const negotiation = new NegotiationService({
     db,
     stages,
@@ -107,10 +113,9 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
     impactAnalyzer,
     responder: requirementResponder,
   });
-  const arbitrator: Arbitrator =
-    config.llmMode === 'openai' && config.openai.apiKey
-      ? new LlmArbitrator(config)
-      : new MockArbitrator();
+  const arbitrator: Arbitrator = llmAvailable
+    ? new LlmArbitrator(modelRouter)
+    : new MockArbitrator();
   const arbitration = new ArbitrationService({ dialogue, arbitrator });
 
   const ctx: AppContext = {
@@ -127,6 +132,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
     dialogue,
     dialogueWindow,
     agentRunner,
+    modelRouter,
     impactAnalyzer,
     semanticReviewer,
     requirementResponder,
@@ -163,6 +169,11 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
   await app.register(cors, {
     origin: config.corsOrigin === '*' ? true : config.corsOrigin.split(','),
   });
+
+  // 模型路由风险在启动时就说清楚，避免演示时才发现评审与生成同模型（ADR B4）
+  for (const warning of modelRouter.warnings()) {
+    app.log.warn(`[model-router] ${warning}`);
+  }
 
   app.setErrorHandler((error, request, reply) => {
     if (error instanceof AppError) {
@@ -206,9 +217,15 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
   });
 
   app.get('/api/health', async () => {
+    const routing = modelRouter.describe();
     return {
       status: 'ok',
       mode: ctx.agentRunner.mode,
+      models: {
+        generate: routing.roles.find((role) => role.role === 'generate')?.model ?? null,
+        review: routing.roles.find((role) => role.role === 'review')?.model ?? null,
+        arbitrate: routing.roles.find((role) => role.role === 'arbitrate')?.model ?? null,
+      },
       time: new Date().toISOString(),
     };
   });
@@ -232,6 +249,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
   await dialogueRoutes(app, ctx);
   await negotiationRoutes(app, ctx);
   await arbitrationRoutes(app, ctx);
+  await modelRoutes(app, ctx);
 
   app.addHook('onClose', async () => {
     db.close();

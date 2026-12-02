@@ -374,12 +374,15 @@ export class RunRepo {
       error?: string;
       inputTokens?: number;
       outputTokens?: number;
+      /** 实际使用的模型（F6：路由后可能与创建时记录的不同，例如阶段覆盖） */
+      model?: string;
     },
   ): Run | null {
     this.db.raw
       .prepare(
         `UPDATE runs
-         SET status = ?, output_json = ?, error = ?, input_tokens = ?, output_tokens = ?, finished_at = ?
+         SET status = ?, output_json = ?, error = ?, input_tokens = ?, output_tokens = ?,
+             model = COALESCE(?, model), finished_at = ?
          WHERE id = ?`,
       )
       .run(
@@ -388,6 +391,7 @@ export class RunRepo {
         input.error ?? null,
         input.inputTokens ?? 0,
         input.outputTokens ?? 0,
+        input.model ?? null,
         nowIso(),
         id,
       );

@@ -199,6 +199,7 @@ export class Orchestrator {
         output: result.output,
         inputTokens: result.inputTokens,
         outputTokens: result.outputTokens,
+        model: result.model,
       });
       persistRound(result.output, reviewIssues, run.id);
 
@@ -257,6 +258,7 @@ export class Orchestrator {
                     output: revision.output,
                     inputTokens: revision.inputTokens,
                     outputTokens: revision.outputTokens,
+                    model: revision.model,
                   });
 
                   const issues = reviewStageOutput(stageKey, revision.output, input.upstream);

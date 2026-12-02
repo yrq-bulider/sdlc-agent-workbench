@@ -13,12 +13,14 @@
 - 文档人工编辑、版本、恢复；
 - 确定性评审（需求覆盖、设计落点、测试覆盖、图表引用）；
 - 追溯图、变更影响分析、下游 `stale` 标记；
-- 多智能体对话内核：对话线程、消息表、最近 10 条滑动窗口、超窗滚动摘要压缩；
+- 多智能体对话内核：对话线程、消息表、最近 10 条滑动窗口、超窗滚动摘要压缩（`mock` 走确定性压缩，`openai` 走便宜的 `compress` 角色模型，失败自动退回确定性压缩）；
 - 评审回环：`proposal → critique → revision → … → accept / escalate`，默认只记录、可按需开启语义评审与返修；
 - 需求协商：设计发现需求缺口时提出变更请求，需求 Agent 给出补充草案，人工确认后才升版并标记下游 `stale`；
 - 仲裁：轮次用尽/连续批评/高优先级未解决时请求仲裁 Agent，读线程**全文**出建议（`uphold_review` / `uphold_generation` / `partial` / `insufficient_evidence`），**只建议不生效**，人工确认或覆写后才解除门禁；
 - 验收契约：仲裁结论必须是合法枚举且清单自洽，缺失或非法一律 `escalate` 转人工；
 - 语义评审 Agent：独立评审模型，只出问题清单不改稿；规则有 high 问题时跳过模型（省钱且避免误导）；
+- 模型路由：按角色（`generate` / `review` / `arbitrate` / `negotiate` / `compress`）分配模型与供应商，支持按阶段覆盖生成模型；Agent 不再读环境变量，换模型只改配置；
+- 路由可见性：`GET /api/models` 输出角色 → 模型映射、供应商、是否配置 Key、阶段覆盖与自洽性告警（Key 不外泄）；
 - 对话只读回放接口（线程列表、线程详情、窗口与全量消息）；
 - JSON / Markdown 导出。
 
@@ -62,6 +64,18 @@ OPENAI_MODEL=deepseek-chat
 
 如果 `LLM_MODE=openai` 但没有 API Key，服务会自动降级为 mock，并在日志里提示。
 
+要区分角色模型（推荐，评审与生成不要同模型）：
+
+```ini
+OPENAI_MODEL=deepseek-chat          # 全局默认
+LLM_MODEL_REVIEW=deepseek-reasoner  # 评审用更强模型
+LLM_MODEL_ARBITRATE=qwen-max        # 仲裁可以换供应商
+LLM_MODEL_COMPRESS=deepseek-chat    # 压缩用便宜的
+#LLM_STAGE_MODEL_DESIGN=deepseek-reasoner   # 只给设计阶段换模型
+```
+
+配置后可用 `GET /api/models` 核对实际生效的路由与告警。
+
 ## 目录结构
 
 ```text
@@ -92,6 +106,8 @@ backend/
       reviewerAgent.ts      # 语义评审 Agent（mock / LLM，只出问题不改稿）
       requirementResponder.ts # 需求协商应答 Agent（只出补充草案，不改文档）
       arbitrator.ts         # 仲裁 Agent（mock / LLM，只出建议不生效）
+      compressorAgent.ts    # 对话压缩 Agent（compress 角色，失败退回确定性压缩）
+      modelRouter.ts        # 角色 → 模型路由（供应商、温度、上限、阶段覆盖）
       jsonContent.ts        # 模型 JSON 容错解析
       normalize.ts          # 模型输出归一化
       playbooks.ts          # 系统提示词 / 输出结构
@@ -111,6 +127,7 @@ backend/
   tests/reviewLoop.test.ts  # 评审回环：返修、升级、降级
   tests/negotiation.test.ts # 需求协商：开线程、应答、确认升版、拒绝、裁决门禁
   tests/arbitration.test.ts # 仲裁：建议不生效、契约违规、人工覆写、触发归类
+  tests/modelRouter.test.ts # 模型路由：角色优先级、旧变量兼容、阶段覆盖、缺 Key、压缩降级
 ```
 
 ## 核心流程
@@ -169,7 +186,9 @@ backend/
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/health` | 健康检查，返回当前 Agent 模式 |
+| GET | `/api/health` | 健康检查，返回当前 Agent 模式与生成/评审/仲裁模型名 |
+| GET | `/api/models` | 模型路由全表：角色、模型、供应商、是否配置 Key、阶段覆盖、告警 |
+| GET | `/api/models/:role` | 单个角色的路由详情（`generate` 附带阶段覆盖） |
 | GET | `/api/stages` | 阶段定义列表 |
 | POST | `/api/projects` | 创建项目，自动创建 5 个阶段 |
 | GET | `/api/projects` | 项目列表 |
@@ -322,9 +341,26 @@ Invoke-RestMethod -Method Patch -Uri "$base/api/artifacts/$artifactId" -ContentT
 - 通过 `OPENAI_BASE_URL` 接 DeepSeek / Qwen / OpenAI 等兼容接口；
 - 强制 JSON 输出；失败时去掉 `response_format` 再试一次；
 - 输出会经过 `normalize.ts` 归一化和 Zod 校验；
-- 语义评审走 `OPENAI_REVIEW_MODEL`（未配置时退回 `OPENAI_MODEL`，并在启动时打印自洽性偏差警告）；
-- 仲裁走 `OPENAI_ARBITRATION_MODEL`（未配置时依次退回评审模型、生成模型），结论必须通过验收契约校验；
+- 语义评审走 `review` 角色模型，仲裁走 `arbitrate` 角色模型，结论必须通过验收契约校验；
 - 若模型输出不合法，会返回 500 并记录运行失败，不会写入半成品。
+
+### 模型路由（F6）
+
+Agent 代码里没有模型名，只有角色。`ModelRouter.resolve(role, {stageKey?})` 负责把角色翻译成具体模型：
+
+| 角色 | 干什么 | 建议 |
+|---|---|---|
+| `generate` | 生成阶段产物 | 便宜、结构化输出稳定 |
+| `review` | 语义评审 | 更强，且与 `generate` 不同（ADR B4） |
+| `arbitrate` | 仲裁裁决建议 | 最强，需读全文证据 |
+| `negotiate` | 需求协商应答 | 服从性与准确性优先 |
+| `compress` | 上下文压缩 | 最便宜最快 |
+
+解析优先级：`LLM_MODEL_<ROLE>` → 旧变量（`OPENAI_REVIEW_MODEL` / `OPENAI_ARBITRATION_MODEL`）→ `OPENAI_MODEL`。供应商可用 `LLM_BASE_URL_<ROLE>` + `LLM_API_KEY_<ROLE>` 单独指定；生成模型还能用 `LLM_STAGE_MODEL_<STAGE>` 按阶段覆盖。
+
+- 角色缺 Key 时，调用该角色返回 `503 LLM_NOT_CONFIGURED`（带 role/model/baseURL），不影响其他角色与进程启动；
+- 评审/仲裁与生成同模型时，启动日志与 `/api/models` 都会给出自洽性偏差告警；
+- `runs.model` 记录**实际**使用的模型（含阶段覆盖后的型号），不是 `mock/openai` 模式名。
 
 ## 测试
 
@@ -344,12 +380,13 @@ npm test
 - 协商拒绝不升版、重复运行不重复开线程、`clarify` 不能确认、升级仲裁必须裁决才能批准；
 - 仲裁：请求建议后线程仍为 `escalated`（AI 建议不解锁批准）、人工确认后放行、人工覆写留痕；
 - 仲裁验收契约：verdict 非法枚举 / `uphold_review` 空清单 / `partial` 缺单边清单 / Agent 抛错，四种都转人工且不产生 verdict；
-- 触发归类：两轮批评同一问题同时标记 `repeated_critique` 与 `unresolved_high`。
+- 触发归类：两轮批评同一问题同时标记 `repeated_critique` 与 `unresolved_high`；
+- 模型路由：角色优先级、旧变量兼容、阶段覆盖、跨供应商客户端复用、缺 Key 报 503、同模型告警、`/api/models` 不泄露 Key；
+- 上下文压缩：走 `compress` 角色并裁到 200 字，模型故障时退回确定性压缩不丢上下文。
 
 ## 当前未做（下一步）
 
 - Autopilot 作业层（断点续跑、干预邮箱）、阶段锚定与编码 Agent；
-- 多模型路由（按角色分配生成 / 评审 / 仲裁模型，F6；当前仲裁模型走 `OPENAI_ARBITRATION_MODEL`）；
 - SSE/WebSocket 流式输出（目前 `run` 是同步返回，前端可轮询 `GET /api/runs/:id`）；
 - DOCX / PDF / XLSX 导出（当前是 JSON + Markdown）；
 - 用户认证、多租户、权限；
