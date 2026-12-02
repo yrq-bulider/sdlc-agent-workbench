@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { api } from '../api'
 import type { CompletionPlan, ProjectDetail, StageDetail, StageKey } from '../types'
@@ -94,6 +94,7 @@ export default function WorkbenchPage() {
 
   const setStageKey = useCallback((next: StageKey) => {
     setStageKeyState(next)
+    setStageDetail(null)
     setSearchParams((prev) => {
       const params = new URLSearchParams(prev)
       if (next === 'initiation') params.delete('stage')
@@ -102,13 +103,32 @@ export default function WorkbenchPage() {
     }, { replace: true })
   }, [setSearchParams])
 
+  // 请求序号：切换项目/阶段后，先发出的请求可能后返回，不能让它把新数据盖掉
+  const loadSeq = useRef({ project: 0, stage: 0 })
+
   const loadProject = useCallback(() => {
-    api.getProject(id).then(setDetail).catch(setError)
-    api.getPlan(id).then(setPlan).catch(() => setPlan(null))
+    const seq = ++loadSeq.current.project
+    api.getProject(id)
+      .then((next) => { if (seq === loadSeq.current.project) setDetail(next) })
+      .catch((e) => { if (seq === loadSeq.current.project) setError(e) })
+    api.getPlan(id)
+      .then((next) => { if (seq === loadSeq.current.project) setPlan(next) })
+      .catch(() => { if (seq === loadSeq.current.project) setPlan(null) })
   }, [id])
 
   const loadStage = useCallback((key: StageKey) => {
-    api.getStageDetail(id, key).then(setStageDetail).catch(setError)
+    const seq = ++loadSeq.current.stage
+    api.getStageDetail(id, key)
+      .then((next) => { if (seq === loadSeq.current.stage) setStageDetail(next) })
+      .catch((e) => { if (seq === loadSeq.current.stage) setError(e) })
+  }, [id])
+
+  // 切换项目先清空旧数据，避免新项目加载完成前看到上一个项目的内容
+  useEffect(() => {
+    setDetail(null)
+    setStageDetail(null)
+    setPlan(null)
+    setError(null)
   }, [id])
 
   useEffect(loadProject, [loadProject])
@@ -161,7 +181,8 @@ export default function WorkbenchPage() {
   }
 
   const stages = detail.stages
-  const percent = Math.round((stages.filter((s) => s.status === 'approved').length / stages.length) * 100)
+  const approvedCount = stages.filter((s) => s.status === 'approved').length
+  const percent = stages.length === 0 ? 0 : Math.round((approvedCount / stages.length) * 100)
 
   return (
     <div>

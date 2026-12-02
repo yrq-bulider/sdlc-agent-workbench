@@ -82,17 +82,31 @@ export async function materialRoutes(app: FastifyInstance, ctx: AppContext): Pro
     return material;
   });
 
-  /** 下载/预览原始文件：图片直接返回二进制，文本原样返回 */
-  app.get('/api/materials/:id/content', async (request, reply) => {
-    const { id } = parseParams(MaterialParams, request.params);
-    const file = ctx.materials.readFile(id);
-    reply.header('Content-Type', file.mimeType);
-    reply.header(
-      'Content-Disposition',
-      `inline; filename*=UTF-8''${encodeURIComponent(file.filename)}`,
-    );
-    return reply.send(file.buffer);
-  });
+/**
+ * 可以安全地内联展示的类型。
+ *
+ * 材料是用户上传的，mimeType 也是客户端声明的：如果按声明值 `inline` 返回
+ * text/html 或 image/svg+xml，浏览器会在本服务（以及前端代理）的源上执行脚本，
+ * 变成存储型 XSS。所以这里只放行不会执行脚本的类型，其余一律 attachment，
+ * 并补上 nosniff 与沙箱 CSP 作为第二道防线。
+ */
+const INLINE_SAFE_MIME = /^(image\/(png|jpe?g|gif|webp|bmp|avif)|text\/plain|application\/pdf)(;|$)/i;
+
+/** 下载/预览原始文件：图片与纯文本内联，其余作为附件下载 */
+app.get('/api/materials/:id/content', async (request, reply) => {
+  const { id } = parseParams(MaterialParams, request.params);
+  const file = ctx.materials.readFile(id);
+  const disposition = INLINE_SAFE_MIME.test(file.mimeType) ? 'inline' : 'attachment';
+
+  reply.header('Content-Type', file.mimeType);
+  reply.header('X-Content-Type-Options', 'nosniff');
+  reply.header('Content-Security-Policy', "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox");
+  reply.header(
+    'Content-Disposition',
+    `${disposition}; filename*=UTF-8''${encodeURIComponent(file.filename)}`,
+  );
+  return reply.send(file.buffer);
+});
 
   app.delete('/api/materials/:id', async (request) => {
     const { id } = parseParams(MaterialParams, request.params);

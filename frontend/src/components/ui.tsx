@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react'
 import type { StageStatus } from '../types'
 import { STAGE_STATUS_LABELS } from '../types'
 import { ApiRequestError } from '../api'
@@ -114,9 +114,18 @@ export function Modal({ title, onClose, children }: {
   onClose: () => void
   children: ReactNode
 }) {
+  // Esc 关闭：弹窗里经常要输入长文本，用鼠标点遮罩容易误触丢内容
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose])
+
   return (
     <div className="modal-mask" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
+      <div className="modal" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
         <h3>{title}</h3>
         {children}
       </div>

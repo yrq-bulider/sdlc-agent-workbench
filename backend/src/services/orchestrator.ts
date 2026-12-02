@@ -1,6 +1,12 @@
 import type { StageKey } from '../domain/stages';
 import type { DialogueThread } from '../domain/dialogue';
-import { getStageDefinition, getStageOrder, isStageKey, STAGE_DEFINITIONS } from '../domain/stages';
+import {
+  getStageDefinition,
+  getStageOrder,
+  isStageKey,
+  stageStatusAfterRunFailure,
+  STAGE_DEFINITIONS,
+} from '../domain/stages';
 import type { DiagramDraft, StageOutput } from '../domain/schemas';
 import type {
   ArtifactDetail,
@@ -111,6 +117,14 @@ export interface ProjectDetail {
 
 export class Orchestrator {
   private readonly reviewLoop: ReviewLoop;
+  /**
+   * 正在运行的阶段（projectId:stageKey）。
+   * 请求是并发进入的：双击运行、自动作业与手动点击撞在一起时，
+   * 两个执行流会各自建 run、各自落库，后写的那次覆盖前一次，追溯与评审也跟着错乱。
+   * 这里用进程内集合挡住重复执行；进程重启后集合自然清空，
+   * 配合启动时的中断恢复，不会把"上次崩溃留下的 running"永久锁死。
+   */
+  private readonly inFlight = new Set<string>();
 
   constructor(private readonly deps: OrchestratorDeps) {
     this.reviewLoop = new ReviewLoop({
@@ -221,7 +235,28 @@ export class Orchestrator {
     }
   }
 
+  /** 同一阶段串行执行：拿不到锁直接 409，不排队的理由见 inFlight 注释 */
   async runStage(
+    projectId: string,
+    stageKey: string,
+    options: RunStageOptions = {},
+  ): Promise<RunStageResult> {
+    if (!isStageKey(stageKey)) throw notFound(`未知阶段：${stageKey}`);
+    if (!this.deps.stages.get(projectId, stageKey)) throw notFound('阶段不存在');
+
+    const lockKey = `${projectId}:${stageKey}`;
+    if (this.inFlight.has(lockKey)) {
+      throw conflict('STAGE_RUNNING', '本阶段正在运行，请等待当前运行结束', { stageKey });
+    }
+    this.inFlight.add(lockKey);
+    try {
+      return await this.executeStage(projectId, stageKey, options);
+    } finally {
+      this.inFlight.delete(lockKey);
+    }
+  }
+
+  private async executeStage(
     projectId: string,
     stageKey: string,
     options: RunStageOptions = {},
@@ -457,7 +492,12 @@ export class Orchestrator {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.deps.runs.finish(run.id, { error: message });
-      this.deps.stages.updateStatus(projectId, stageKey, 'failed');
+      // 失败的是"这次重跑"，不是已有产物：有产物的阶段保留原状态，避免连批准一起丢掉
+      this.deps.stages.updateStatus(
+        projectId,
+        stageKey,
+        stageStatusAfterRunFailure(stage.status),
+      );
       throw error;
     }
   }

@@ -214,4 +214,28 @@ describe('阶段材料上传', () => {
     expect(JSON.stringify(run.json().run.input)).toContain('borrow-sequence.mmd');
     expect(JSON.stringify(run.json().run.input)).toContain('LoanService');
   });
+
+  it('可执行类型的材料只允许下载，不内联返回（防存储型 XSS）', async () => {
+    const projectId = await createProject();
+    const html = Buffer.from('<script>alert(1)</script>', 'utf8');
+    const upload = await built.app.inject({
+      method: 'POST',
+      url: `/api/projects/${projectId}/stages/requirements/materials`,
+      payload: {
+        filename: 'evil.html',
+        mimeType: 'text/html',
+        contentBase64: html.toString('base64'),
+      },
+    });
+    expect(upload.statusCode).toBe(201);
+
+    const content = await built.app.inject({
+      method: 'GET',
+      url: `/api/materials/${upload.json().id}/content`,
+    });
+    expect(content.statusCode).toBe(200);
+    expect(content.headers['content-disposition']).toMatch(/^attachment;/);
+    expect(content.headers['x-content-type-options']).toBe('nosniff');
+    expect(String(content.headers['content-security-policy'])).toContain('sandbox');
+  });
 });

@@ -123,6 +123,44 @@ export class Database {
     this.raw.exec(sql);
   }
 
+  /**
+   * 进程被强杀（或崩溃）时，正在执行的 run 与阶段会永远停在 running：
+   * 前端一直显示"运行中"、运行按钮永远禁用、门禁也过不去。
+   * 启动时把它们收敛到可继续的状态 —— 有已批准产物就退回已批准，有产物就退回待批准，
+   * 什么都没有才置为失败。
+   */
+  recoverInterrupted(): void {
+    const timestamp = nowIso();
+    this.raw
+      .prepare(
+        `UPDATE runs SET status = 'failed', finished_at = ?,
+           error = COALESCE(error, '进程中断，该次运行未完成')
+         WHERE status = 'running'`,
+      )
+      .run(timestamp);
+    this.raw
+      .prepare(
+        `UPDATE stages SET status = 'approved', updated_at = ?
+         WHERE status = 'running' AND EXISTS (
+           SELECT 1 FROM artifacts a
+           WHERE a.project_id = stages.project_id AND a.stage_key = stages.key AND a.status = 'approved'
+         )`,
+      )
+      .run(timestamp);
+    this.raw
+      .prepare(
+        `UPDATE stages SET status = 'awaiting_approval', updated_at = ?
+         WHERE status = 'running' AND EXISTS (
+           SELECT 1 FROM artifacts a
+           WHERE a.project_id = stages.project_id AND a.stage_key = stages.key
+         )`,
+      )
+      .run(timestamp);
+    this.raw
+      .prepare(`UPDATE stages SET status = 'failed', updated_at = ? WHERE status = 'running'`)
+      .run(timestamp);
+  }
+
   transaction<T>(fn: () => T): T {
     this.raw.exec('BEGIN');
     try {

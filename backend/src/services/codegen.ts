@@ -265,6 +265,13 @@ export class CodegenService {
     };
   }
 
+  /** 删除项目时清掉导出的代码工程，避免磁盘上堆孤儿目录 */
+  purge(projectId: string): void {
+    if (!/^[A-Za-z0-9_-]+$/.test(projectId)) return;
+    const dir = path.join(this.rootDir, projectId);
+    if (fs.existsSync(dir)) fs.rmSync(dir, { recursive: true, force: true });
+  }
+
   private projectDir(projectId: string): string {
     // projectId 由系统生成（uuid），仍然做一次白名单校验，防止路径注入
     if (!/^[A-Za-z0-9_-]+$/.test(projectId)) {

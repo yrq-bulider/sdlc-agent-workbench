@@ -273,7 +273,8 @@ function NegotiationTab({ projectId, onChanged }: { projectId: string; onChanged
                   <button
                     className="btn sm danger"
                     disabled={busy !== null}
-                    onClick={() => void act(`${thread.id}-no`, () => api.resolveThread(thread.id, '拒绝升版'), '已拒绝')}
+                    title="拒绝该变更：不升版，协商线程关闭"
+                    onClick={() => void act(`${thread.id}-no`, () => api.confirmChange(change.id, false), '已拒绝该变更')}
                   >
                     拒绝
                   </button>
