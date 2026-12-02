@@ -39,6 +39,11 @@ export class Database {
       ['inferred', 'INTEGER NOT NULL DEFAULT 0'],
       ['inferred_confirmed_at', 'TEXT'],
     ]);
+    this.ensureColumns('autopilot_jobs', [
+      ['auto_approve', 'INTEGER NOT NULL DEFAULT 1'],
+      ['review_mode', "TEXT NOT NULL DEFAULT 'full'"],
+      ['blocked_reason', 'TEXT'],
+    ]);
   }
 
   /** 逐列检查后补列，可重复执行；表不存在时直接跳过（由 SCHEMA_SQL 负责建表） */

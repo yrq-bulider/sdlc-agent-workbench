@@ -40,6 +40,7 @@ import type {
   TraceRepo,
 } from '../db/workflowRepo';
 import type { Database } from '../db/database';
+import type { InterventionRepo } from '../db/autopilotRepo';
 import type { DialogueWindow } from './dialogueWindow';
 import { conflict, notFound } from '../lib/errors';
 
@@ -59,6 +60,8 @@ export interface OrchestratorDeps {
   dialogueWindow: DialogueWindow;
   semanticReviewer: SemanticReviewer;
   negotiation: NegotiationService;
+  /** 干预邮箱（F8）；未装配时手动跑阶段不消费干预 */
+  interventions?: InterventionRepo;
   /** full 模式下的默认返修轮次上限（ADR B3：2 轮） */
   reviewMaxRounds: number;
 }
@@ -141,6 +144,48 @@ export class Orchestrator {
     };
   }
 
+  /**
+   * 消费干预邮箱（F8）：只在阶段边界生效，不打断正在进行的模型调用（§8）。
+   * directive 拼进 instruction；add_constraint 写进项目约束；force_skip 留给作业层决定。
+   */
+  private consumeInterventions(
+    projectId: string,
+    stageKey: StageKey,
+  ): { instruction: string | null; applied: number } {
+    const repo = this.deps.interventions;
+    if (!repo) return { instruction: null, applied: 0 };
+
+    const texts: string[] = [];
+    let applied = 0;
+
+    for (const item of repo.pendingFor(projectId, stageKey)) {
+      if (item.kind === 'force_skip') continue;
+
+      if (item.kind === 'directive' && item.payload.text) {
+        texts.push(item.payload.text);
+        repo.markApplied(item.id);
+        applied += 1;
+        continue;
+      }
+
+      if (item.kind === 'add_constraint' && item.payload.key) {
+        const project = this.deps.projects.get(projectId);
+        if (!project) continue;
+        this.deps.projects.update(projectId, {
+          constraints: {
+            ...project.constraints,
+            [item.payload.key]: item.payload.value ?? '',
+          } as Record<string, string | number | boolean | string[]>,
+        });
+        texts.push(`人工新增约束【${item.payload.key}】：${String(item.payload.value ?? '')}`);
+        repo.markApplied(item.id);
+        applied += 1;
+      }
+    }
+
+    return { instruction: texts.length > 0 ? texts.join('\n') : null, applied };
+  }
+
   async runStage(
     projectId: string,
     stageKey: string,
@@ -192,6 +237,12 @@ export class Orchestrator {
       ? this.buildInference(project, upstreamArtifacts)
       : undefined;
 
+    // 干预邮箱在阶段边界统一消费（ADR Q5），合并进本轮指令
+    const injected = this.consumeInterventions(projectId, stageKey);
+    const instruction = [injected.instruction, options.instruction]
+      .filter((part): part is string => Boolean(part && part.trim()))
+      .join('\n\n');
+
     const answeredQuestions = this.deps.questions.answeredByStage(projectId, stageKey);
     const changeRequest = options.changeRequestId
       ? this.deps.changes.get(options.changeRequestId)
@@ -208,7 +259,7 @@ export class Orchestrator {
       definition,
       upstreamArtifacts,
       answeredQuestions,
-      ...(options.instruction ? { instruction: options.instruction } : {}),
+      ...(instruction ? { instruction } : {}),
       ...(changeRequest
         ? { changeRequest: { id: changeRequest.id, description: changeRequest.description } }
         : {}),
@@ -546,6 +597,10 @@ export class Orchestrator {
       pendingInferredCount: stageArtifacts.filter(
         (artifact) => artifact.inferred && !artifact.inferredConfirmedAt,
       ).length,
+      openNegotiations: this.deps.dialogue.findThreads(projectId, {
+        type: 'negotiation',
+        stageKey,
+      }).filter((thread) => thread.status === 'open').length,
       openBlockingQuestions: blocking,
     };
   }

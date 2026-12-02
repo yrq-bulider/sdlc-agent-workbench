@@ -234,6 +234,8 @@ export interface StageDetail {
   reverseInference: boolean;
   /** 未人工确认的反推产物数量，>0 时不能批准 */
   pendingInferredCount: number;
+  /** 本阶段发起、尚未闭环的需求协商数量（自动作业遇到它必须停下等人） */
+  openNegotiations: number;
   openBlockingQuestions: Question[];
 }
 

@@ -334,9 +334,44 @@ F7 已把"计划"独立成纯函数（`domain/anchoring.ts#buildCompletionPlan`�
 
 ### 7.4 断点续跑
 
-- 每步开始前写 `status=running` + `attempts+1`，结束写 `done`/`failed`。
-- 进程重启后扫描 `status in ('queued','running','blocked')` 的作业，从 `cursor` 继续。
-- 单步失败重试上限 3 次（含模型输出校验失败），超限 `failed` 并保留现场。
+- 每步开始前写 `status=running` + `attempts+1`，结束写 `done`/`failed`/`skipped`/`waiting_human`。
+- 进程重启后 `GET /api/autopilot/recoverable` 列出 `queued|running|paused|blocked` 的作业，`POST /api/autopilot/recover` 一键续跑。
+- 单步失败上限由人判断：`POST /api/autopilot/:id/retry` 把 `failed` 步骤复位为 `pending` 再跑。
+
+### 7.5 实现约定（F8）
+
+**两种驱动方式，同一套步骤状态机**
+
+| 接口 | 用途 |
+|---|---|
+| `POST /api/projects/:id/autopilot` | 按 F7 补齐计划建作业 + 落步骤，状态 `queued` |
+| `POST /api/autopilot/:id/run` | 后台一口气跑（返回 202，进度靠 GET 轮询） |
+| `POST /api/autopilot/:id/step` | 同步执行一步，讲解与排障用 |
+| `pause` / `resume` / `cancel` / `retry` | 人工拨动状态机 |
+
+**自动批准的边界**。作业会替人按"批准"，但只用编排器的门禁结果做分类，不复制规则：
+
+| 门禁错误码 | 作业行为 |
+|---|---|
+| 无（门禁通过） | `done`，推进下一步 |
+| `INFERRED_NEEDS_CONFIRM` | `waiting_human`，作业 `blocked`（反推必须人工认账） |
+| `UNRESOLVED_REVIEW_ISSUES` / `PENDING_NEGOTIATION` / `ESCALATED_UNRESOLVED` | `waiting_human`，作业 `blocked` |
+| `BLOCKING_QUESTIONS` | 按 `on_blocking`：`pause` 停 / `assume` 用默认答案答完再重跑 / `skip` 跳过 |
+| `STAGE_NOT_READY` | `waiting_human`，等人批准 |
+
+**协商未闭环也必须停**。`StageDetail.openNegotiations` 统计本阶段发起、尚未闭环的协商；非 0 时作业停在 `blocked`。理由是 ADR C2：设计发现需求缺口，缺口没被人工拍板就继续跑，等于让缺口静默通过。
+
+**上游升版自愈**。人工确认需求升版后，需求进入待批准状态，设计会报 `UPSTREAM_NOT_APPROVED`。作业会尝试把这条上游**重新批准一次**再重跑本阶段（`runStageWithUpstreamRepair`）——这个升版是人工刚拍板的，批准是机械动作；如果上游自己也有 high 问题或阻塞问题，就如实失败，不硬闯门禁。
+
+**"问题答完但产物还是旧的"僵局**。人答完阻塞问题后阶段状态是 `awaiting_answers`，直接批准会报 `STAGE_NOT_READY`。作业检测到"人工处理过 + 不可批准 + 无阻塞问题"时自动重跑一次阶段，让产物把答案吸收进去，再判断批准。
+
+**干预邮箱的生效点**：`Orchestrator.runStage` 开头统一消费 `status=pending` 的干预，因此手动跑阶段与自动作业行为一致。
+- `directive` → 拼进本轮 `instruction`；
+- `add_constraint` → 写入 `projects.constraints` 并作为约束文本注入；
+- `force_skip` → 由作业层执行：该步直接 `skipped`，不调模型。
+
+**同源变更去重**。作业会反复重跑同一阶段，`openFromStageOutput` 除了跳过 open 的重复项，也会跳过**已结案**（`applied`/`rejected`）的同描述变更，否则一处拍过板的缺口每次重跑都会重开协商，作业永远走不到 `done`。
+
 
 ## 8. 人工干预
 
@@ -357,7 +392,7 @@ CREATE INDEX IF NOT EXISTS idx_interventions_project
   ON interventions(project_id, status, created_at);
 ```
 
-**生效时机**：阶段边界 + 下一次模型调用前。编排器在每次 LLM 调用前消费 `status=pending` 的干预，按 `kind` 应用（注入约束、替换块、改状态），应用后置 `applied` 并写一条 `directive` 消息入对话线程。
+**生效时机**：阶段边界 + 下一次模型调用前。编排器在每次 LLM 调用前消费 `status=pending` 的干预，按 `kind` 应用（注入约束、替换块、改状态），应用后置 `applied` 并写一条 `directive` 消息入对话线程。F8 已落地 `directive` / `add_constraint` / `force_skip` 三种，实现细节见 §7.5。
 
 不做"打断正在进行的 LLM 调用"——SSE 流式中断收益低、复杂度高，且破坏可复现性。
 

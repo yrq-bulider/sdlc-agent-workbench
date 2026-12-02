@@ -87,6 +87,21 @@ export class NegotiationService {
         }
       }
 
+      // 同一个缺口已经有人拍过板（采纳/拒绝）时不再重开：自动作业重跑阶段时
+      // 会把同样的变更请求再提一次，不去重就永远卡在"协商未闭环"。
+      const settled = this.deps.changes.findLatestByOrigin(
+        input.projectId,
+        input.originStage,
+        draft.description,
+      );
+      if (settled && (settled.status === 'applied' || settled.status === 'rejected')) {
+        const thread = settled.threadId ? this.deps.dialogue.getThread(settled.threadId) : null;
+        if (thread) {
+          opened.push({ thread, change: settled, duplicated: true });
+          continue;
+        }
+      }
+
       const impact = this.deps.impactAnalyzer.analyze(
         this.deps.traces.listByProject(input.projectId),
         draft.description,
