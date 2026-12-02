@@ -149,6 +149,27 @@ export interface StageDefinition {
   qualityChecks: string[]
 }
 
+export type MaterialKind = 'diagram' | 'image' | 'document' | 'code' | 'data'
+
+/** 阶段材料：用户为该阶段上传的时序图 / 草稿 / 接口文档，作为生成依据 */
+export interface StageMaterial {
+  id: string
+  projectId: string
+  stageKey: StageKey
+  kind: MaterialKind
+  filename: string
+  mimeType: string
+  size: number
+  /** 是否提取到文本（图片在无 OCR 时为 false） */
+  hasText: boolean
+  excerpt: string
+  createdAt: string
+}
+
+export interface StageMaterialDetail extends StageMaterial {
+  text: string
+}
+
 export interface StageDetail {
   project: Project
   stage: Stage
@@ -164,6 +185,8 @@ export interface StageDetail {
   pendingInferredCount: number
   openNegotiations: number
   openBlockingQuestions: Question[]
+  /** 本阶段已上传的材料 */
+  materials: StageMaterial[]
 }
 
 export interface DialogueThread {

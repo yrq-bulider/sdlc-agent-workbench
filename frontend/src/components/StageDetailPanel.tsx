@@ -3,6 +3,7 @@ import { api, ApiRequestError } from '../api'
 import type { ArtifactDetail, Question, ReviewIssue, StageDetail } from '../types'
 import { STAGE_TITLES } from '../types'
 import BlockRenderer from './BlockRenderer'
+import MaterialPanel from './MaterialPanel'
 import { Badge, Modal, Spinner, StageStatusBadge, errorText, formatTime, useToast } from './ui'
 
 /* ---------- 评审问题面板（high 置顶） ---------- */
@@ -187,9 +188,16 @@ function ActionBar({ projectId, detail, onRefresh }: StageActionsProps) {
   const highOpen = reviews.filter((r) => r.severity === 'high' && !r.resolved)
   const blockingOpen = detail.openBlockingQuestions.length
 
-  const runDisabledReason = !canRun
-    ? `上游未批准：${missingUpstream.map((k) => STAGE_TITLES[k as keyof typeof STAGE_TITLES] ?? k).join('、')}`
-    : stage.status === 'running' ? '运行中' : null
+  // 不能运行的原因要具体：上游未批准 / 阻塞问题未答 / 正在运行，三种说法不一样
+  const runDisabledReason = (() => {
+    if (stage.status === 'running') return '运行中，请等待当前运行结束'
+    if (missingUpstream.length > 0) {
+      return `上游未批准：${missingUpstream.map((k) => STAGE_TITLES[k as keyof typeof STAGE_TITLES] ?? k).join('、')}`
+    }
+    if (blockingOpen > 0) return `有 ${blockingOpen} 个阻塞问题待回答，回答后才能运行`
+    if (!canRun) return '当前状态不可运行'
+    return null
+  })()
 
   const approveDisabledReasons: string[] = []
   if (stage.status !== 'awaiting_approval') approveDisabledReasons.push('当前状态不可批准')
@@ -348,6 +356,13 @@ export default function StageDetailPanel({ projectId, detail, onRefresh, onNavig
       </div>
 
       <ActionBar projectId={projectId} detail={detail} onRefresh={onRefresh} onNavigateStage={onNavigateStage} />
+
+      <MaterialPanel
+        projectId={projectId}
+        stageKey={detail.stage.key}
+        materials={detail.materials ?? []}
+        onChanged={onRefresh}
+      />
 
       <QuestionsPanel questions={questions} onAnswered={onRefresh} />
       <ReviewPanel reviews={reviews} />

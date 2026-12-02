@@ -11,13 +11,13 @@
 
 | 层         | 方式                                  | 结果                           |
 | --------- | ----------------------------------- | ---------------------------- |
-| 后端单元 / 接口 | `vitest run`（10 个文件）                | **81 / 81 通过**               |
+| 后端单元 / 接口 | `vitest run`（11 个文件）                | **90 / 90 通过**               |
 | 后端类型      | `tsc --noEmit`                      | 通过                           |
 | 端到端验收     | `tsx` 脚本跑真实 HTTP 接口（临时内存库 + 临时导出目录） | **39 / 39 通过**               |
-| 前端类型 + 构建 | `tsc -b && vite build`              | 通过（主包 313 kB，mermaid 已拆包懒加载） |
+| 前端类型 + 构建 | `tsc --noEmit && vite build`        | 通过（主包 327 kB，mermaid 拆包 + 进入视口才加载） |
 | 前后端联调     | Vite dev + `/api` 代理                | 页面 200、代理 200、SPA 深链 200     |
 
-本次测试发现并修复 **2 个真实缺陷**（见第 6 节），两者都由端到端脚本暴露，单元测试此前未覆盖。
+本次测试发现并修复 **5 个真实缺陷**（见第 6 节），其中前 2 个由端到端脚本暴露，后 3 个在联调与页面实测中暴露。
 
 ---
 
@@ -35,6 +35,7 @@
 | `tests/autopilot.test.ts`   |  13 | 计划转步骤、遇阻分流、人工闭环续跑、干预邮箱、阻塞≠失败（本次新增）   |
 | `tests/codegen.test.ts`     |  12 | 路径注入防护、落盘重建、tsc 诊断转评审问题、代码接口         |
 | `tests/migration.test.ts`   |   2 | 老库 `ensureColumns` 幂等补列、默认值、重复启动     |
+| `tests/materials.test.ts`   |   7 | 阶段材料上传（文本/图片/拒绝非法）、详情列出、删除清理、材料进入生成上下文 |
 
 ---
 
@@ -152,7 +153,26 @@
 - **现象**：`POST /api/questions/:id/answer {answer:""}` → 400 `VALIDATION_ERROR`。
 - **为什么错**：契约 2 与 6.2 约定该场景返回 `ANSWER_REQUIRED`，前端按 code 做引导；`AnswerQuestionSchema` 里的 `.refine` 抢在编排器之前拦截，导致同一规则两处实现、错误码不一致。
 - **修复**：去掉 Schema 里的非空 refine，只保留 `useDefault` 默认值；空答案统一由 `Orchestrator.answerQuestion` 抛 `ANSWER_REQUIRED`（唯一来源）。
-- **回归**：E2E D2 断言 409 `ANSWER_REQUIRED`；全量 81 项通过。
+- **回归**：E2E D2 断言 409 `ANSWER_REQUIRED`；全量 90 项通过。
+
+### BUG-03 前端读不到后端真实字段，工作台白屏
+
+- **现象**：打开项目列表 / 工作台六个 Tab 时整页白屏，控制台 `Cannot read properties of undefined`。
+- **为什么错**：前后端字段结构不一致：`GET /api/projects` 只返回 `Project[]` 但前端按 `{project, stages, progress}` 渲染；对话列表平铺返回而前端按 `{thread}` 读；协商草案前端读 `reasoning/risks`，后端实际是 `rationale/openQuestions`，且 `operations` 是需求增量动作（`add_requirement/update_requirement` + `reqId/text/priority`）而不是 `{op,target,content}`；仲裁列表结构同源问题。
+- **修复**：后端列表补 `stages/progress` 与 `{thread,...}` 嵌套；前端 types/api/Sidebar 全面对齐真实结构，并对 `operations`、`payload`、`evidence` 加可选保护；`docs/frontend/api-contract.md` 同步。
+- **回归**：无头浏览器抓 DOM + 控制台，六个 Tab 与项目列表均 0 个 `Uncaught`。
+
+### BUG-04 带 `Content-Type: application/json` 的空 body 返回 500
+
+- **现象**：`POST /api/projects/:id/stages/:stage/approve` 不带 body 时返回 500 `INTERNAL_ERROR`。
+- **为什么错**：Fastify 抛 `FST_ERR_CTP_EMPTY_JSON_BODY`，错误处理器只识别 `AppError` 与 `validation`，其余一律 500。空 body 是客户端请求错误，不是服务故障。
+- **修复**：错误处理器把 `FST_ERR_CTP_EMPTY_JSON_BODY` 映射为 400 `VALIDATION_ERROR`。
+
+### BUG-05 删除项目成功但前端报错
+
+- **现象**：删除项目后接口 204 成功，界面仍弹「Unexpected end of JSON input」。
+- **为什么错**：`request()` 对所有成功响应无条件 `response.json()`，204 没有响应体。
+- **修复**：`request()` 对 204 / 空响应体返回 `undefined as T`。
 
 ### 非缺陷记录
 
