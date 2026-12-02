@@ -56,6 +56,13 @@ export async function projectRoutes(app: FastifyInstance, ctx: AppContext): Prom
     const { id } = parseParams(ProjectParams, request.params);
     const deleted = ctx.projects.delete(id);
     if (!deleted) throw notFound('项目不存在');
+    // 数据库行随外键级联删除，但上传的材料与导出代码在磁盘上，需要单独清
+    try {
+      ctx.materials.purge(id);
+      ctx.codegen.purge(id);
+    } catch (error) {
+      request.log.warn({ err: error, id }, '项目已删除，但磁盘文件清理失败');
+    }
     return reply.status(204).send();
   });
 }

@@ -23,6 +23,16 @@ const STEP_STATUS_LABEL: Record<string, string> = {
   waiting_human: '等待人工',
 }
 
+const JOB_STATUS_LABEL: Record<AutopilotJob['status'], string> = {
+  queued: '排队中',
+  running: '执行中',
+  paused: '已暂停',
+  blocked: '等待人工',
+  done: '已完成',
+  failed: '失败',
+  cancelled: '已取消',
+}
+
 const ACTIVE_STATUSES = ['queued', 'running', 'paused', 'blocked'] as const
 
 /** 按契约 9：202 后 800ms 轮询直到终态 */
@@ -58,13 +68,16 @@ export default function AutopilotBar({ projectId, onChanged, onGoAction }: {
   }
   useEffect(loadJobs, [projectId])
 
-  // 轮询进行中作业的详情
+  // 切换项目时清掉上一个项目的作业详情
+  useEffect(() => {
+    setDetail(null)
+    setJobs([])
+  }, [projectId])
+
+  // 轮询进行中作业的详情；作业结束后保留最后一份详情，让用户看得到每一步结果
   useEffect(() => {
     stopPolling()
-    if (!activeJob) {
-      setDetail(null)
-      return
-    }
+    if (!activeJob) return
     const poll = () => {
       api.getAutopilot(activeJob.id)
         .then((d) => {
@@ -126,7 +139,11 @@ export default function AutopilotBar({ projectId, onChanged, onGoAction }: {
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
         <strong style={{ fontSize: 14 }}>自动作业</strong>
         {activeJob ? (
-          <Badge color={JOB_STATUS_COLOR[activeJob.status]}>{activeJob.status}</Badge>
+          <Badge color={JOB_STATUS_COLOR[activeJob.status]}>{JOB_STATUS_LABEL[activeJob.status]}</Badge>
+        ) : detail ? (
+          <Badge color={JOB_STATUS_COLOR[detail.job.status]}>
+            上次作业 · {JOB_STATUS_LABEL[detail.job.status]}
+          </Badge>
         ) : (
           <span style={{ fontSize: 12, color: 'var(--text-3)' }}>无进行中作业</span>
         )}
@@ -134,18 +151,24 @@ export default function AutopilotBar({ projectId, onChanged, onGoAction }: {
           {!activeJob && (
             <button className="btn sm primary" onClick={() => setCreateOpen(true)}>建作业并启动</button>
           )}
-          {activeJob && detail && (
+          {detail && (
             <>
               {detail.job.status === 'running' && (
-                <button className="btn sm" onClick={() => void action(activeJob.id, 'pause')}>暂停</button>
+                <button className="btn sm" onClick={() => void action(detail.job.id, 'pause')}>暂停</button>
               )}
               {(detail.job.status === 'paused' || detail.job.status === 'blocked') && (
-                <button className="btn sm primary" onClick={() => void action(activeJob.id, 'resume')}>继续</button>
+                <button className="btn sm primary" onClick={() => void action(detail.job.id, 'resume')}>继续</button>
               )}
               {detail.job.status === 'paused' && (
-                <button className="btn sm" onClick={() => void step(activeJob.id)} title="同步跑一步（调试用）">单步</button>
+                <button className="btn sm" onClick={() => void step(detail.job.id)} title="同步跑一步（调试用）">单步</button>
               )}
-              <button className="btn sm danger" onClick={() => void action(activeJob.id, 'cancel')}>取消作业</button>
+              {detail.job.status === 'failed' && (
+                <button className="btn sm primary" onClick={() => void action(detail.job.id, 'retry')}>重试失败步骤</button>
+              )}
+              {(detail.job.status === 'queued' || detail.job.status === 'running' ||
+                detail.job.status === 'paused' || detail.job.status === 'blocked') && (
+                <button className="btn sm danger" onClick={() => void action(detail.job.id, 'cancel')}>取消作业</button>
+              )}
             </>
           )}
         </div>
@@ -176,7 +199,7 @@ export default function AutopilotBar({ projectId, onChanged, onGoAction }: {
             ))}
           </div>
           <div style={{ fontSize: 11.5, color: 'var(--text-3)' }}>
-            创建于 {formatTime(activeJob?.createdAt ?? null)} · 策略：阻塞时
+            创建于 {formatTime(detail.job.createdAt)} · 策略：阻塞时
             {detail.job.onBlocking === 'pause' ? '暂停' : detail.job.onBlocking === 'assume' ? '用假设' : '跳过'}
             {detail.job.autoApprove ? ' · 自动批准' : ' · 手动批准'} · 评审 {detail.job.reviewMode}
             {detail.pendingInterventions > 0 && ` · ${detail.pendingInterventions} 条待生效干预`}

@@ -111,6 +111,8 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
   });
 
   const db = new Database(config.dbPath);
+  // 上次进程被强杀时留下的 running 记录，启动时先收敛掉，否则阶段会永远显示"运行中"
+  db.recoverInterrupted();
   const projects = new ProjectRepo(db);
   const stages = new StageRepo(db);
   const artifacts = new ArtifactRepo(db);

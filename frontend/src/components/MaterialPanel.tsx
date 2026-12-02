@@ -124,28 +124,35 @@ export default function MaterialPanel({
     if (list.length === 0) return
     setUploading(true)
     let uploaded = 0
+    const failed: string[] = []
     try {
       for (const file of list) {
         if (file.size > SIZE_LIMIT) {
-          toast(`${file.name} 超过 4MB，已跳过`, true)
+          failed.push(`${file.name}（超过 4MB）`)
           continue
         }
-        const body = isTextFile(file)
-          ? { filename: file.name, mimeType: file.type || 'text/plain', text: await file.text() }
-          : {
-              filename: file.name,
-              mimeType: file.type || 'application/octet-stream',
-              contentBase64: toBase64(await file.arrayBuffer()),
-            }
-        await api.uploadMaterial(projectId, stageKey, body)
-        uploaded += 1
+        try {
+          const body = isTextFile(file)
+            ? { filename: file.name, mimeType: file.type || 'text/plain', text: await file.text() }
+            : {
+                filename: file.name,
+                mimeType: file.type || 'application/octet-stream',
+                contentBase64: toBase64(await file.arrayBuffer()),
+              }
+          await api.uploadMaterial(projectId, stageKey, body)
+          uploaded += 1
+        } catch (e) {
+          // 单个文件失败不能中断整批：多选上传时用户最需要知道"哪些没成功"
+          failed.push(`${file.name}（${errorText(e)}）`)
+        }
       }
       if (uploaded > 0) {
         toast(`已上传 ${uploaded} 份材料，运行本阶段时会作为依据`)
         onChanged()
       }
-    } catch (e) {
-      toast(errorText(e), true)
+      if (failed.length > 0) {
+        toast(`${failed.length} 份未上传：${failed.join('；')}`, true)
+      }
     } finally {
       setUploading(false)
       if (inputRef.current) inputRef.current.value = ''

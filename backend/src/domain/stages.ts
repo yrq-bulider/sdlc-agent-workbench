@@ -124,6 +124,21 @@ export function isStageKey(value: string): value is StageKey {
   return (STAGE_KEYS as readonly string[]).includes(value);
 }
 
+/**
+ * 重跑失败后阶段应该回到什么状态。
+ *
+ * 旧实现一律置为 failed，但"已批准 / 待批准 / 已过期"的阶段本来就有产物，
+ * 失败的只是这次重跑（常见原因：模型 502、超时）。把状态改成 failed 会让
+ * 已批准产物失去批准状态、下游门禁突然不通过 —— 用户看到的现象是"点了一下重跑，
+ * 整个项目退回去了"。所以有产物的阶段失败时保留原状态，只有无产物的阶段才置 failed。
+ */
+export function stageStatusAfterRunFailure(previous: StageStatus): StageStatus {
+  if (previous === 'approved' || previous === 'awaiting_approval' || previous === 'stale') {
+    return previous;
+  }
+  return 'failed';
+}
+
 export function getStageDefinition(key: string): StageDefinition | undefined {
   return STAGE_DEFINITIONS.find((stage) => stage.key === key);
 }

@@ -187,4 +187,11 @@ export class MaterialRepo {
     }
     this.db.raw.prepare('DELETE FROM stage_materials WHERE id = ?').run(id);
   }
+
+  /** 删除项目时清掉落盘的原始文件（数据库行由外键级联删除） */
+  purge(projectId: string): void {
+    if (!/^[A-Za-z0-9_-]+$/.test(projectId)) return;
+    const dir = path.join(this.rootDir, projectId);
+    if (fs.existsSync(dir)) fs.rmSync(dir, { recursive: true, force: true });
+  }
 }
