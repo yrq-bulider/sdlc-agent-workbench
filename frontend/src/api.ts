@@ -1,7 +1,7 @@
 import type {
   ApiError,
   ArbitrationItem,
-  ArbitrationSuggestion,
+  ArbitrationResult,
   AutopilotDetail,
   AutopilotJob,
   ChangeRequest,
@@ -129,7 +129,7 @@ export const api = {
   listArbitrations: (id: string) =>
     request<{ items: ArbitrationItem[] }>(`/api/projects/${id}/arbitrations`),
   arbitrate: (threadId: string) =>
-    post<ArbitrationSuggestion>(`/api/threads/${threadId}/arbitrate`),
+    post<ArbitrationResult>(`/api/threads/${threadId}/arbitrate`),
   confirmArbitration: (threadId: string, accept: boolean, comment?: string, verdict?: string) =>
     post<{ thread: unknown }>(`/api/threads/${threadId}/arbitration/confirm`, { accept, comment, verdict }),
 

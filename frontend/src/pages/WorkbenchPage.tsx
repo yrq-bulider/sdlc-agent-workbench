@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { api } from '../api'
 import type { CompletionPlan, ProjectDetail, StageDetail, StageKey } from '../types'
 import { STAGE_STATUS_LABELS } from '../types'
@@ -58,16 +58,34 @@ function StageBoard({ detail, plan, selected, onSelect }: {
 
 type SidebarTab = 'dialogue' | 'negotiation' | 'arbitration' | 'trace' | 'code' | 'runs'
 
+const SIDEBAR_TABS: SidebarTab[] = ['dialogue', 'negotiation', 'arbitration', 'trace', 'code', 'runs']
+
+function parseTab(value: string | null): SidebarTab {
+  return value && (SIDEBAR_TABS as string[]).includes(value) ? (value as SidebarTab) : 'dialogue'
+}
+
 export default function WorkbenchPage() {
   const { id = '' } = useParams()
+  const [searchParams, setSearchParams] = useSearchParams()
   const [detail, setDetail] = useState<ProjectDetail | null>(null)
   const [plan, setPlan] = useState<CompletionPlan | null>(null)
   const [stageKey, setStageKey] = useState<StageKey>('initiation')
   const [stageDetail, setStageDetail] = useState<StageDetail | null>(null)
   const [error, setError] = useState<unknown>(null)
-  const [tab, setTab] = useState<SidebarTab>('dialogue')
+  const [tab, setTabState] = useState<SidebarTab>(() => parseTab(searchParams.get('tab')))
   const [exporting, setExporting] = useState(false)
   const toast = useToast()
+
+  // Tab 状态同步到 URL，便于刷新保持、深链分享
+  const setTab = useCallback((next: SidebarTab) => {
+    setTabState(next)
+    setSearchParams((prev) => {
+      const params = new URLSearchParams(prev)
+      if (next === 'dialogue') params.delete('tab')
+      else params.set('tab', next)
+      return params
+    }, { replace: true })
+  }, [setSearchParams])
 
   const loadProject = useCallback(() => {
     api.getProject(id).then(setDetail).catch(setError)

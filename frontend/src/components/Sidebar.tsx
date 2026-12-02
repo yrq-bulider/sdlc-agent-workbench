@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { api } from '../api'
 import type {
   ArbitrationItem,
+  ArbitrationPayload,
   ChangeRequest,
   CodeTree,
   NegotiationItem,
@@ -11,8 +12,24 @@ import type {
   StageDetail,
 } from '../types'
 import { STAGE_TITLES } from '../types'
-import { CodeBlock } from './BlockRenderer'
 import { Badge, EmptyState, ErrorBox, Modal, Spinner, errorText, formatTime, useToast } from './ui'
+import { CodeBlock } from './BlockRenderer'
+
+/** 与后端 domain/arbitration.ts 的 TRIGGER_LABELS 对齐：枚举值不能直接给用户看 */
+const TRIGGER_LABELS: Record<string, string> = {
+  rounds_exhausted: '返修轮次用尽',
+  repeated_critique: '连续多轮批评同一问题',
+  unresolved_high: '高优先级问题两轮未解决',
+  agent_failure: 'Agent 调用失败',
+  manual: '人工手动发起',
+}
+
+const VERDICT_LABELS: Record<string, string> = {
+  uphold_review: '支持评审方（要求返修）',
+  uphold_generation: '支持生成方（可带风险放行）',
+  partial: '部分采纳',
+  insufficient_evidence: '证据不足（转人工）',
+}
 
 /* ================= 对话时间线 ================= */
 
@@ -174,7 +191,7 @@ function NegotiationTab({ projectId, onChanged }: { projectId: string; onChanged
       {items && items.length === 0 && (
         <EmptyState icon="🤝" text="没有协商。下游发现上游缺失时会自动开启。" />
       )}
-      {items?.map(({ thread, change }) => (
+      {items?.filter((item) => Boolean(item.change)).map(({ thread, change }) => (
         <div key={thread.id} className={`nego-card ${thread.status === 'open' ? 'open' : ''}`}>
           <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginBottom: 8 }}>
             <strong style={{ fontSize: 13, flex: 1 }}>{thread.subject}</strong>
@@ -199,18 +216,31 @@ function NegotiationTab({ projectId, onChanged }: { projectId: string; onChanged
               <div className="section-title" style={{ fontSize: 12 }}>
                 上游 Agent 草案（{change.response.decision === 'accept' ? '接受' : change.response.decision === 'counter' ? '反提案' : '澄清'}）
               </div>
-              <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 6 }}>{change.response.reasoning}</div>
-              {change.response.operations.map((op, i) => (
-                <div key={i} className={`op-row op-${op.op}`}>
-                  <span className="op-kind">{op.op === 'add' ? '新增' : op.op === 'update' ? '修改' : '删除'}</span>
+              {change.response.summary && (
+                <div style={{ fontSize: 12, marginBottom: 4 }}>{change.response.summary}</div>
+              )}
+              {change.response.rationale && (
+                <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 6 }}>{change.response.rationale}</div>
+              )}
+              {(change.response.operations ?? []).map((op, i) => (
+                <div key={i} className={`op-row op-${op.op === 'add_requirement' ? 'add' : 'update'}`}>
+                  <span className="op-kind">{op.op === 'add_requirement' ? '新增需求' : '修订需求'}</span>
                   <div>
-                    <div className="mono" style={{ fontSize: 11, color: 'var(--text-3)' }}>{op.target}</div>
-                    <div>{op.content}</div>
+                    <div className="mono" style={{ fontSize: 11, color: 'var(--text-3)' }}>
+                      {op.reqId}
+                      {op.priority && <span style={{ marginLeft: 6 }}>{op.priority}</span>}
+                    </div>
+                    {op.text && <div>{op.text}</div>}
+                    {op.reason && (
+                      <div style={{ fontSize: 11.5, color: 'var(--text-3)' }}>依据：{op.reason}</div>
+                    )}
                   </div>
                 </div>
               ))}
-              {change.response.risks.length > 0 && (
-                <div className="notice-box warn" style={{ fontSize: 12 }}>风险：{change.response.risks.join('；')}</div>
+              {(change.response.openQuestions ?? []).length > 0 && (
+                <div className="notice-box warn" style={{ fontSize: 12 }}>
+                  待确认问题：{(change.response.openQuestions ?? []).join('；')}
+                </div>
               )}
             </div>
           ) : (
@@ -293,29 +323,51 @@ function ArbitrationTab({ projectId, onChanged }: { projectId: string; onChanged
       {items && items.length === 0 && (
         <EmptyState icon="⚖️" text="没有待裁决线程。评审回环超轮或契约违规时会升级到仲裁。" />
       )}
-      {items?.map(({ thread, triggers, suggestion }) => (
+      {items?.map(({ thread, scan, arbitration }) => {
+        const payload = (arbitration?.payload ?? null) as ArbitrationPayload | null
+        return (
         <div key={thread.id} className="arbi-card open">
           <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginBottom: 8 }}>
             <strong style={{ fontSize: 13, flex: 1 }}>{thread.subject}</strong>
             <Badge color="purple">已升级</Badge>
-            {suggestion && <span className="draft-notice">AI 建议 · 需要你确认</span>}
+            {payload && <span className="draft-notice">AI 建议 · 需要你确认</span>}
           </div>
 
-          {triggers.length > 0 && (
-            <div style={{ fontSize: 12, marginBottom: 8 }}>
-              <strong>触发理由：</strong>{triggers.join('；')}
+          {scan.triggers.length > 0 && (
+            <div style={{ fontSize: 12, marginBottom: 6 }}>
+              <strong>触发理由：</strong>
+              {scan.triggers.map((trigger) => TRIGGER_LABELS[trigger] ?? trigger).join('；')}
+            </div>
+          )}
+          {scan.escalationReason && (
+            <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 6 }}>
+              <strong>升级说明：</strong>{scan.escalationReason}
             </div>
           )}
 
-          {suggestion ? (
+          {payload ? (
             <div className="notice-box" style={{ margin: '8px 0' }}>
               <div style={{ fontSize: 12.5 }}>
-                <strong>建议结论：</strong>{suggestion.decision.verdict}
+                <strong>建议结论：</strong>{VERDICT_LABELS[payload.verdict] ?? payload.verdict}
+                <span style={{ color: 'var(--text-3)', marginLeft: 8, fontSize: 11.5 }}>
+                  置信度 {Math.round((payload.confidence ?? 0) * 100)}%
+                </span>
               </div>
-              <div style={{ fontSize: 12, marginTop: 4 }}>{suggestion.decision.reasoning}</div>
-              {suggestion.decision.evidence.length > 0 && (
+              <div style={{ fontSize: 12, marginTop: 4 }}>{payload.rationale}</div>
+              {(payload.acceptedIssues?.length ?? 0) > 0 && (
+                <div style={{ fontSize: 11.5, marginTop: 4, color: 'var(--text-2)' }}>
+                  支持的评审问题：{payload.acceptedIssues.join('；')}
+                </div>
+              )}
+              {(payload.rejectedIssues?.length ?? 0) > 0 && (
+                <div style={{ fontSize: 11.5, marginTop: 2, color: 'var(--text-2)' }}>
+                  驳回的评审问题：{payload.rejectedIssues.join('；')}
+                </div>
+              )}
+              {payload.evidence && (
                 <div style={{ fontSize: 11.5, marginTop: 4, color: 'var(--text-3)' }}>
-                  证据：{suggestion.decision.evidence.join('；')}
+                  证据：{payload.evidence.messages} 条消息 · {payload.evidence.critiques} 轮批评 ·
+                  {payload.evidence.readFullThread ? ' 已读全文' : ' 仅读窗口'}
                 </div>
               )}
             </div>
@@ -324,7 +376,7 @@ function ArbitrationTab({ projectId, onChanged }: { projectId: string; onChanged
           )}
 
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            {!suggestion && (
+            {!payload && (
               <button
                 className="btn sm"
                 disabled={busy !== null}
@@ -333,7 +385,7 @@ function ArbitrationTab({ projectId, onChanged }: { projectId: string; onChanged
                 {busy === thread.id ? '生成中…' : '请求 AI 建议'}
               </button>
             )}
-            {suggestion && (
+            {payload && (
               <>
                 <button
                   className="btn sm primary"
@@ -372,7 +424,8 @@ function ArbitrationTab({ projectId, onChanged }: { projectId: string; onChanged
             </div>
           )}
         </div>
-      ))}
+        )
+      })}
     </div>
   )
 }

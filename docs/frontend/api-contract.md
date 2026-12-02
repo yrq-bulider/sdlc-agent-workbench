@@ -294,11 +294,17 @@ export interface ChangeRequest {
   createdAt: string; updatedAt: string;
 }
 
+export type RequirementOperation =
+  | { op: 'add_requirement'; reqId: string; text: string; priority: 'P0'|'P1'|'P2'; reason?: string }
+  | { op: 'update_requirement'; reqId: string; text?: string; priority?: 'P0'|'P1'|'P2'; reason?: string };
+
 export interface NegotiationResponse {
   decision: 'accept' | 'counter' | 'clarify';
-  reasoning: string;
-  operations: Array<{ op: 'add' | 'update' | 'remove'; target: string; content: string }>;
-  risks: string[];
+  summary: string;                    // 一句话说明补了什么
+  artifactKey: string;                // 目标产物，默认 srs
+  operations: RequirementOperation[]; // 只允许需求增量修改，不整篇重写
+  rationale?: string;
+  openQuestions: string[];            // decision=clarify 时上游抛回的问题
 }
 ```
 
@@ -413,7 +419,7 @@ export interface AutopilotStep {
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/projects` | 项目列表 |
+| GET | `/api/projects` | 项目列表 `{items: [{project, stages, progress}]}`（和详情同构，列表卡片要画六点进度，缺 stages 就得再打 N 次请求） |
 | POST | `/api/projects` | 创建项目，body `{name, oneLiner, goals?, constraints?, glossary?, anchorStage?}`；自动建 6 个阶段 |
 | GET | `/api/projects/:id` | 项目详情 + `stages[]` + `progress.percent` |
 | PATCH | `/api/projects/:id` | 改简报 |
@@ -456,7 +462,7 @@ export interface AutopilotStep {
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/projects/:id/dialogue?stage=&type=` | 线程列表，含 `messageCount`、`windowSize`、`lastMessage` |
+| GET | `/api/projects/:id/dialogue?stage=&type=` | 线程列表 `{items: [{thread, messageCount, compactedCount, windowSize, lastMessage}]}`，与详情接口同为 `{thread, ...}` 嵌套，禁止平铺 |
 | GET | `/api/threads/:id` | 线程 + 摘要 + 窗口 + 全量消息 |
 
 ### 6.6 协商
@@ -602,10 +608,10 @@ POST /api/autopilot/:jobId/run                → 继续跑到 done
 | 重新校验代码 | 编码阶段 `approved` 或 `awaiting_approval` | 无产物时提示先运行 |
 | 建 Autopilot | 无进行中的作业（`queued/running/paused/blocked`） | 「已有进行中的作业」 |
 
-### 8.3 侧栏三个"卡片"的信息设计
+### 8.3 侧栏"卡片"的信息设计
 
-- **协商卡片**：左"设计要求需求方补充什么"（`change.description` + `reason`），右"需求 Agent 的草案"（`response.operations` 逐条 diff 样式），底部两个按钮：确认升版 / 拒绝。要点：草案**未落版**，界面上必须显式标注"确认后才生效"。
-- **仲裁卡片**：触发理由（`triggers`）+ AI 建议（`decision.verdict` + `reasoning` + 证据）+ 两个动作：确认 / 覆写。要点：AI 建议不能显示成"结论"，用"建议"措辞 + 需要你确认的角标。
+- **协商卡片**：左"设计要求需求方补充什么"（`change.description` + `reason`），右"需求 Agent 的草案"（`response.summary` + `rationale` + `operations` 逐条按 `reqId/priority/text/reason` 展示），底部两个按钮：确认升版 / 拒绝。要点：草案**未落版**，界面上必须显式标注"确认后才生效"。
+- **仲裁卡片**：触发理由（`scan.triggers` 经 `TRIGGER_LABELS` 译成人话）+ AI 建议（`arbitration.payload` 的 `verdict` / `rationale` / `confidence` / `acceptedIssues` / `rejectedIssues` / `evidence`）+ 两个动作：确认 / 覆写。要点：AI 建议不能显示成"结论"，用"建议"措辞 + 需要你确认的角标。
 - **追溯矩阵**：`matrix` 每一行一条需求，`designs` / `tests` 为空即为断链，用红色标出。这是最能体现"多智能体协作产物质量"的界面，建议给足视觉权重。
 
 ---
