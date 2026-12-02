@@ -149,8 +149,8 @@ export function settingsFromConfig(config: AppConfig): ModelSettings {
   };
 
   const defaultProviderId = providerOf(
-    config.openai.baseURL,
-    config.openai.apiKey,
+    config.models.generate.baseURL,
+    config.models.generate.apiKey,
     'default',
     '环境变量默认',
   );

@@ -48,29 +48,11 @@ export interface AppConfig {
   llmMode: LlmMode;
   /** full 评审模式下默认的返修轮次上限（ADR B3） */
   reviewMaxRounds: number;
-  /**
-   * 旧版扁平配置，保留以兼容已有部署与文档；
-   * 新代码一律通过 models（ModelRoutingConfig）取模型。
-   */
-  openai: {
-    apiKey: string;
-    baseURL: string;
-    model: string;
-    reviewModel: string;
-    /** 仲裁模型（ADR D1：与生成模型分离，默认复用评审模型） */
-    arbitrationModel: string;
-    temperature: number;
-    maxTokens: number;
-  };
   /** 按角色的模型路由（F6） */
   models: ModelRoutingConfig;
 }
 
-function int(value: string | undefined, fallback: number): number {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : fallback;
-}
-
+/** 环境变量里的数字：空串与非法值一律回落默认，避免 0 被当成有效配置 */
 function num(value: string | undefined, fallback: number): number {
   const parsed = Number(value);
   return value !== undefined && value !== '' && Number.isFinite(parsed) ? parsed : fallback;
@@ -128,20 +110,24 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
   const baseURL = process.env.OPENAI_BASE_URL ?? 'https://api.deepseek.com/v1';
   // deepseek-chat / deepseek-reasoner 已于 2026-07-24 下线，默认值用现役的 deepseek-flash
   const defaultModel = process.env.OPENAI_MODEL ?? 'deepseek-flash';
-  const defaultTemperature = num(process.env.LLM_TEMPERATURE, ROLE_DEFAULTS.generate.temperature);
-  const defaultMaxTokens = int(process.env.LLM_MAX_TOKENS, ROLE_DEFAULTS.generate.maxTokens);
+  // LLM_TEMPERATURE / LLM_MAX_TOKENS 是 generate 的全局默认（.env.example 如此定义），
+  // 其它角色有各自的保守默认值，不受这两个变量影响
+  const generateTemperature = num(process.env.LLM_TEMPERATURE, ROLE_DEFAULTS.generate.temperature);
+  const generateMaxTokens = num(process.env.LLM_MAX_TOKENS, ROLE_DEFAULTS.generate.maxTokens);
 
   /** 解析顺序：角色专属变量 → 旧变量 → 全局默认 */
   const roleConfig = (role: AgentRole): RoleModelConfig => {
     const suffix = ROLE_ENV[role];
-    const defaults = ROLE_DEFAULTS[role];
+    const defaults = role === 'generate'
+      ? { temperature: generateTemperature, maxTokens: generateMaxTokens }
+      : ROLE_DEFAULTS[role];
     return {
       model:
         str(process.env[`LLM_MODEL_${suffix}`]) ?? legacyModel(role) ?? defaultModel,
       baseURL: str(process.env[`LLM_BASE_URL_${suffix}`]) ?? baseURL,
       apiKey: str(process.env[`LLM_API_KEY_${suffix}`]) ?? apiKey,
       temperature: num(process.env[`LLM_TEMPERATURE_${suffix}`], defaults.temperature),
-      maxTokens: int(process.env[`LLM_MAX_TOKENS_${suffix}`], defaults.maxTokens),
+      maxTokens: num(process.env[`LLM_MAX_TOKENS_${suffix}`], defaults.maxTokens),
     };
   };
 
@@ -157,21 +143,12 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
 
   return {
     nodeEnv: process.env.NODE_ENV ?? 'development',
-    port: overrides.port ?? int(process.env.PORT, 3001),
+    port: overrides.port ?? num(process.env.PORT, 3001),
     host: overrides.host ?? process.env.HOST ?? '0.0.0.0',
     dbPath: dbPath === ':memory:' ? dbPath : path.resolve(process.cwd(), dbPath),
     corsOrigin: overrides.corsOrigin ?? process.env.CORS_ORIGIN ?? '*',
     llmMode: mode,
-    reviewMaxRounds: overrides.reviewMaxRounds ?? int(process.env.REVIEW_MAX_ROUNDS, 2),
-    openai: {
-      apiKey,
-      baseURL,
-      model: defaultModel,
-      reviewModel: models.review.model,
-      arbitrationModel: models.arbitrate.model,
-      temperature: defaultTemperature,
-      maxTokens: defaultMaxTokens,
-    },
+    reviewMaxRounds: overrides.reviewMaxRounds ?? num(process.env.REVIEW_MAX_ROUNDS, 2),
     models,
   };
 }

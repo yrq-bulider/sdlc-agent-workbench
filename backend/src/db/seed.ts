@@ -4,7 +4,7 @@ async function main(): Promise<void> {
   const { app, ctx } = await buildApp({ logger: false });
 
   try {
-    const existing = ctx.projects.list().find((project) => project.name === '校园二手交易平台');
+    const existing = ctx.projects.list().find((project) => project.name === '在线考试系统');
     if (existing) {
       console.log(`项目已存在：${existing.id}`);
       console.log(`查看详情：GET /api/projects/${existing.id}`);
@@ -12,19 +12,19 @@ async function main(): Promise<void> {
     }
 
     const project = ctx.projects.create({
-      name: '校园二手交易平台',
-      oneLiner: '面向本校学生的二手商品发布、搜索、下单和模拟支付平台。',
-      goals: ['完成商品发布到下单的核心闭环', '支持管理员审核与基础统计', '形成可演示的软件工程文档包'],
+      name: '在线考试系统',
+      oneLiner: '面向高校课程的在线组卷、考试作答、自动判分与成绩分析平台。',
+      goals: ['完成组卷到成绩发布的核心闭环', '支持教师监考与主观题人工批阅', '形成可演示的软件工程文档包'],
       constraints: {
-        tech: 'Next.js + Node.js + SQLite',
+        tech: 'React + Node.js + SQLite',
         team: '3 人课程小组',
         period: '3 周',
-        payment: '只做模拟支付，不接真实支付',
+        exam: '客观题自动判分，主观题人工批阅',
       },
       glossary: {
-        商品: '学生发布的二手物品',
-        订单: '买家对商品发起的购买记录',
-        担保交易: '平台暂存资金，确认收货后结算',
+        试卷: '由若干题目组成的考试内容集合',
+        考试: '考生在指定时间段内对一份试卷的作答过程',
+        阅卷: '对主观题答案的人工评分',
       },
     });
 

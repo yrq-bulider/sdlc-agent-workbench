@@ -622,6 +622,7 @@ export class Orchestrator {
         title: definition.title,
         description: definition.description,
         requiredUpstream: definition.requiredUpstream,
+        artifactTypes: definition.artifactTypes,
         requiredSlots: definition.requiredSlots,
         qualityChecks: definition.qualityChecks,
       },

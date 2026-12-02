@@ -230,6 +230,7 @@ export interface StageDetail {
     title: string;
     description: string;
     requiredUpstream: StageKey[];
+    artifactTypes: string[];
     requiredSlots: string[];
     qualityChecks: string[];
   };
@@ -271,8 +272,4 @@ export interface ReviewIssueInput {
   suggestion: string;
   /** 语义评审给出的证据（需求 ID、接口 ID、块 ID 等），只进消息 payload，不入 reviews 表 */
   evidence?: string[];
-}
-
-export interface QuestionDraftInput extends QuestionDraft {
-  status?: 'open' | 'answered' | 'deferred';
 }
