@@ -233,18 +233,31 @@ design 运行产出 changeRequests
 
 ### 6.2 裁决与效力
 
-- 输入：线程全文 + 相关产物 + 追溯边。
-- 输出：`verdict`，含 `decision` / `rationale` / `confidence`。
+- 输入：线程**全文** + 待裁决问题列表 + 触发理由。仲裁是 10 条窗口机制的唯一例外——裁决必须看到完整证据链。
+- 输出：`verdict`，取值固定为四个之一：
+  - `uphold_review` 支持评审方（要求返修）
+  - `uphold_generation` 支持生成方（可带风险放行）
+  - `partial` 部分采纳
+  - `insufficient_evidence` 证据不足，转人工
 - **效力：仅建议，`requiresHumanConfirm` 恒为 true**。人工确认后由编排器落地；未确认则流程停在该步。
-- F4 已提供人工裁决入口 `POST /api/threads/:id/resolve`（写 `verdict` 消息并关闭线程）；F5 再补仲裁 Agent 的建议生成，裁决权不下放给模型。
+- 门禁只认人工裁决：`hasResolution()` 仅统计 `escalate` 之后由 `human` 发出的 `verdict` / `accept`。仲裁 Agent 的 `verdict` 永远不解锁批准（ADR D2）。
 
 ### 6.3 验收契约（借鉴 TeamFlow）
 
-仲裁结论与阶段验收结论必须满足：
+仲裁结论必须满足结构 + 语义两层校验，任一不满足即视为契约失败：
 
-- 结论字段是枚举值（`pass` / `conditional` / `fail`），写在 payload 的固定键上；
-- 缺失或非法 → **视为 `fail` 并转人工**，不允许默认通过；
-- 不允许模型用自然语言自我评价替代结论字段。
+- **结构**：`verdict` 必须是上面四个枚举之一；`rationale` 非空；`confidence` 在 0~1；`requiresHumanConfirm` 必须是字面量 `true`。
+- **语义**：`uphold_review` 必须列出 `acceptedIssues`；`uphold_generation` 必须列出 `rejectedIssues`；`partial` 必须同时给出两份清单。否则裁决无法落地成动作。
+- 契约失败 → 写一条 `escalate` 消息（`payload.contractViolated = true`）转人工，**不生成 verdict**，不允许模型用自然语言自我评价替代结论字段。
+- 仲裁 Agent 抛错 → 同样写 `escalate`（`payload.reason = 'arbitrator_failed'`），阶段不会被标 `failed`。
+
+### 6.4 实现约定（F5 落地）
+
+- 触发归类（`ArbitrationService.detect`）：`rounds_exhausted`（轮次用尽）/ `repeated_critique`（同一问题出现在 ≥2 轮批评里）/ `unresolved_high`（其中含 high）/ `agent_failure`（返修或应答 Agent 失败）/ `manual`。
+- 仲裁入口：`POST /api/threads/:id/arbitrate`，只写消息，**不改线程状态**（仍为 `escalated`）。
+- 人工确认：`POST /api/threads/:id/arbitration/confirm`，`accept=true` 写 human `accept`；`accept=false` 必须给 `verdict`，写 human `verdict` 并带 `override=true` 与 `originalVerdict`，保留复核痕迹。
+- `POST /api/threads/:id/resolve` 仍保留为"跳过仲裁直接人工裁决"的通道，语义等价于人工直接裁决。
+- 离线（mock）仲裁按严重度取舍：有 high → `uphold_review`；仅 medium 且多轮重复 → `partial`；仅 medium → `uphold_generation`；Agent 故障 → `insufficient_evidence`。保证无 Key 时也能演示完整链路。
 
 ## 7. Autopilot 作业层
 

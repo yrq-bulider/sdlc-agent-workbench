@@ -12,9 +12,11 @@ import type {
 import type { AgentRunner } from './agents/agentRunner';
 import type { SemanticReviewer } from './agents/reviewerAgent';
 import type { RequirementResponder } from './agents/requirementResponder';
+import type { Arbitrator } from './agents/arbitrator';
 import type { DialogueRepo } from './db/dialogueRepo';
 import type { DialogueWindow } from './services/dialogueWindow';
 import type { NegotiationService } from './services/negotiation';
+import type { ArbitrationService } from './services/arbitration';
 import type { Orchestrator } from './services/orchestrator';
 import type { ImpactAnalyzer } from './services/impactAnalyzer';
 
@@ -35,6 +37,8 @@ export interface AppContext {
   impactAnalyzer: ImpactAnalyzer;
   semanticReviewer: SemanticReviewer;
   requirementResponder: RequirementResponder;
+  arbitrator: Arbitrator;
+  arbitration: ArbitrationService;
   negotiation: NegotiationService;
   orchestrator: Orchestrator;
 }

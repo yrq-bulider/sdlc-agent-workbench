@@ -17,6 +17,8 @@ export interface AppConfig {
     baseURL: string;
     model: string;
     reviewModel: string;
+    /** 仲裁模型（ADR D1：与生成模型分离，默认复用评审模型） */
+    arbitrationModel: string;
     temperature: number;
     maxTokens: number;
   };
@@ -44,6 +46,11 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
       baseURL: process.env.OPENAI_BASE_URL ?? 'https://api.deepseek.com/v1',
       model: process.env.OPENAI_MODEL ?? 'deepseek-chat',
       reviewModel: process.env.OPENAI_REVIEW_MODEL ?? process.env.OPENAI_MODEL ?? 'deepseek-chat',
+      arbitrationModel:
+        process.env.OPENAI_ARBITRATION_MODEL ??
+        process.env.OPENAI_REVIEW_MODEL ??
+        process.env.OPENAI_MODEL ??
+        'deepseek-chat',
       temperature: Number(process.env.LLM_TEMPERATURE ?? 0.3),
       maxTokens: int(process.env.LLM_MAX_TOKENS, 8000),
     },

@@ -22,6 +22,9 @@ exports/
 tmp/
 *.log
 
+# 本地智能体工作目录（会话记忆，不入库）
+.workbuddy/
+
 # 编辑器与系统
 .vscode/
 .idea/

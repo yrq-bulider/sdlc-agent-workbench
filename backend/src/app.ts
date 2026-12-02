@@ -22,10 +22,12 @@ import {
   MockRequirementResponder,
   type RequirementResponder,
 } from './agents/requirementResponder';
+import { LlmArbitrator, MockArbitrator, type Arbitrator } from './agents/arbitrator';
 import { DialogueRepo } from './db/dialogueRepo';
 import { DialogueWindow } from './services/dialogueWindow';
 import { ImpactAnalyzer } from './services/impactAnalyzer';
 import { NegotiationService } from './services/negotiation';
+import { ArbitrationService } from './services/arbitration';
 import { Orchestrator } from './services/orchestrator';
 import type { AppContext } from './context';
 import { AppError } from './lib/errors';
@@ -38,6 +40,7 @@ import { changeRoutes } from './routes/changes';
 import { runRoutes } from './routes/runs';
 import { dialogueRoutes } from './routes/dialogue';
 import { negotiationRoutes } from './routes/negotiations';
+import { arbitrationRoutes } from './routes/arbitration';
 
 export interface BuildAppOptions {
   dbPath?: string;
@@ -104,6 +107,11 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
     impactAnalyzer,
     responder: requirementResponder,
   });
+  const arbitrator: Arbitrator =
+    config.llmMode === 'openai' && config.openai.apiKey
+      ? new LlmArbitrator(config)
+      : new MockArbitrator();
+  const arbitration = new ArbitrationService({ dialogue, arbitrator });
 
   const ctx: AppContext = {
     config,
@@ -122,6 +130,8 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
     impactAnalyzer,
     semanticReviewer,
     requirementResponder,
+    arbitrator,
+    arbitration,
     negotiation,
     orchestrator: undefined as unknown as Orchestrator,
   };
@@ -221,6 +231,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
   await runRoutes(app, ctx);
   await dialogueRoutes(app, ctx);
   await negotiationRoutes(app, ctx);
+  await arbitrationRoutes(app, ctx);
 
   app.addHook('onClose', async () => {
     db.close();
