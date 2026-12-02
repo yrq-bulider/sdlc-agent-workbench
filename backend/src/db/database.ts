@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { STAGE_DEFINITIONS } from '../domain/stages';
+import { newId, nowIso } from '../lib/validation';
 import { SCHEMA_SQL } from './schema';
 
 export class Database {
@@ -44,6 +46,65 @@ export class Database {
       ['review_mode', "TEXT NOT NULL DEFAULT 'full'"],
       ['blocked_reason', 'TEXT'],
     ]);
+    this.ensureStages();
+  }
+
+  /**
+   * 阶段自愈：阶段定义是可演进的（例如新增 implementation），
+   * 老库里的项目只会留下建库时那一批阶段行。
+   * 这里按当前定义补齐缺失阶段，并把 title / order_index 校正回定义值
+   * （order_index 由定义派生、不是用户数据，校正安全；不校正会出现新旧阶段同序号导致排序错乱）。
+   */
+  private ensureStages(): void {
+    const projects = this.raw.prepare('SELECT id FROM projects').all() as unknown as Array<{
+      id: string;
+    }>;
+    if (projects.length === 0) return;
+
+    const selectStages = this.raw.prepare(
+      'SELECT key, title, order_index FROM stages WHERE project_id = ?',
+    );
+    const insertStage = this.raw.prepare(
+      `INSERT INTO stages (id, project_id, key, title, status, order_index, approved_at, updated_at)
+       VALUES (?, ?, ?, ?, 'not_started', ?, NULL, ?)`,
+    );
+    const updateStage = this.raw.prepare(
+      'UPDATE stages SET title = ?, order_index = ? WHERE project_id = ? AND key = ?',
+    );
+
+    this.raw.exec('BEGIN');
+    try {
+      for (const project of projects) {
+        const rows = selectStages.all(project.id) as unknown as Array<{
+          key: string;
+          title: string;
+          order_index: number;
+        }>;
+        const existing = new Map(rows.map((row) => [row.key, row]));
+        for (const definition of STAGE_DEFINITIONS) {
+          const current = existing.get(definition.key);
+          if (!current) {
+            insertStage.run(
+              newId(),
+              project.id,
+              definition.key,
+              definition.title,
+              definition.order,
+              nowIso(),
+            );
+            continue;
+          }
+          if (current.title === definition.title && current.order_index === definition.order) {
+            continue;
+          }
+          updateStage.run(definition.title, definition.order, project.id, definition.key);
+        }
+      }
+      this.raw.exec('COMMIT');
+    } catch (error) {
+      this.raw.exec('ROLLBACK');
+      throw error;
+    }
   }
 
   /** 逐列检查后补列，可重复执行；表不存在时直接跳过（由 SCHEMA_SQL 负责建表） */
