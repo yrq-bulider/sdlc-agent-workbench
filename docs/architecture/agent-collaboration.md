@@ -429,10 +429,23 @@ CREATE INDEX IF NOT EXISTS idx_interventions_project
 
 ### 9.3 编码产出（L2 校验）
 
-- 新增 artifact 类型 `codebase`，块类型 `file`：`{ id, type: "file", path, language, content }`。
-- 落盘位置：`exports/<projectId>/code/`（不入库，加入 `.gitignore`）。
-- 校验：`tsc --noEmit`（TS）、`node --check`（JS），失败自动修复 2 次；非 TS/JS 语言降级为仅生成。
-- 校验结果写入 `reviews`（`location` = 文件路径）。
+**阶段插在测试与部署之间**：`initiation → requirements → design → test → implementation → deployment`，共六个阶段；`implementation` 的 `requiredUpstream` 是 `design` + `test`。编码不是独立工具，而是流程里的一环，因此门禁、追溯、评审、Autopilot 全部自动复用。
+
+**产物表示**：artifact 类型 `codebase`，块类型 `file`：`{ id, type: "file", path, language, content }`，一个块就是一个文件。选择"文件块"而不是"整段代码字符串"，是为了让路径成为可校验的结构字段 —— 路径合法性能在解析阶段就被判为问题，而不是等写盘时才发现。
+
+**落盘**：`<codegenRoot>/<projectId>/code/`，默认 `backend/exports/`（`.gitignore` 已忽略）。每次重新生成整目录重建，避免上一轮的旧文件残留导致 `tsc` 报"幽灵错误"。
+
+**路径安全**：`validateFilePath` 只接受相对工程根的路径，拒绝绝对路径、盘符、`..` 上跳、目录结尾；写盘前再用 `path.relative` 做二次确认，禁止跳出工作目录。这不是格式洁癖 —— 模型产出的路径会直接进 `writeFile`，放行 `..` 等于把写盘权限交给模型。`projectId` 也做 `[A-Za-z0-9_-]+` 白名单校验，防止路径注入。
+
+**校验**：`tsc --noEmit --pretty false`，用固定生成的 `tsconfig.json`（`strict` + `noEmit` + `skipLibCheck`），不读用户工程配置 —— 配置固定，结论才可比。非 TS/JS 语言降级为仅落盘（L1）；本机没有 typescript 时给出 `low` 提示而非失败。
+
+**自动修复不另起一套重试**：编译诊断被翻译成 `high` 评审问题后直接进入评审回环的返修轮次，`tests/codegen.test.ts` 只断言"诊断 → 问题"这一步。这样"自动修复 2 次"不是新机制，而是既有回环的自然结果，门禁也自然生效（有 `high` 问题不能批准）。诊断格式：`src/index.ts(3,7): error TS2322: ...` → `location = src/index.ts:3`。
+
+**评审分工**：路径合法性与"能不能编译"由 `CodegenService` 判定（它才真的写盘），确定性评审只补它不看的工程完整性问题（缺入口文件、缺依赖清单），避免同一问题报两遍。
+
+**接口**：`GET /api/projects/:id/code`（文件树，不含全文）、`GET .../code/file?path=`（单文件）、`POST .../code/recheck`（不重新生成，只重跑 `tsc`）。
+
+**提示词契约**：编码阶段在系统提示词里追加 6 条约定（`file` 块、相对路径、必须含依赖清单与入口、禁 `any` 兜底与 TODO 占位、P0 需求有落点并用 `implements` 追溯、正文不抄全文），用户提示词额外给一个 `file` 块样例 —— 结构化产物靠样例约束比靠形容词可靠。
 
 ### 9.4 补齐计划的实现约定（F7）
 

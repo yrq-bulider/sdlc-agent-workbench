@@ -17,8 +17,9 @@ backend/data/*.db
 backend/data/*.db-shm
 backend/data/*.db-wal
 
-# 运行时导出
+# 运行时导出（代码落盘）
 exports/
+backend/exports/
 tmp/
 *.log
 

@@ -122,6 +122,40 @@ export function reviewStageOutput(
     }
   }
 
+  if (stageKey === 'implementation') {
+    // 路径合法性与"能不能编译"由 CodegenService 判定（它才真的要写盘），
+    // 这里只补它不看的工程完整性问题，避免同一问题报两遍。
+    const files = output.artifacts
+      .flatMap((artifact) => artifact.blocks)
+      .flatMap((block) => (block.type === 'file' ? [block] : []));
+
+    if (files.length > 0) {
+      const hasEntry = files.some((file) =>
+        /(^|\/)(index|main|app|server)\.(ts|tsx|js|jsx|mjs|cjs)$/.test(file.path),
+      );
+      if (!hasEntry) {
+        issues.push({
+          severity: 'medium',
+          message: '代码里找不到入口文件（index/main/app/server）',
+          location: 'codebase',
+          suggestion: '补一个入口文件并说明启动顺序',
+        });
+      }
+
+      const hasManifest = files.some((file) =>
+        /(^|\/)(package\.json|pyproject\.toml|go\.mod|Cargo\.toml|requirements\.txt)$/.test(file.path),
+      );
+      if (!hasManifest) {
+        issues.push({
+          severity: 'medium',
+          message: '代码里缺少依赖清单（package.json 等）',
+          location: 'codebase',
+          suggestion: '补充依赖清单，让工程能被别人直接安装运行',
+        });
+      }
+    }
+  }
+
   for (const check of output.selfCheck) {
     if (!check.passed) {
       issues.push({

@@ -41,6 +41,9 @@ function renderBlock(block: Block, diagrams: Map<string, DiagramDraft>): string 
       ].join('\n');
     case 'code':
       return `\`\`\`${block.language}\n${block.source}\n\`\`\``;
+    case 'file':
+      // 代码文件的路径是一等公民：导出成文档时也要能一眼看出写到哪个文件
+      return `\`${block.path}\`\n\n\`\`\`${block.language}\n${block.content}\n\`\`\``;
     default:
       return '';
   }
