@@ -195,21 +195,49 @@ export class DialogueRepo {
   }
 
   /**
-   * 升级仲裁的线程是否已被裁决。
-   * 裁决 = 仲裁 Agent 的 verdict，或人工的 accept（人可以直接采纳某一方意见）。
+   * 升级仲裁的线程是否已被**人工**裁决（ADR D2：AI 裁决不自动生效）。
+   * 仲裁 Agent 的 verdict 只是建议，不计入；必须是人发出的 verdict/accept，
+   * 且时间点在最后一次 escalate 之后。
    */
   hasResolution(threadId: string): boolean {
     const row = this.db.raw
       .prepare(
         `SELECT COUNT(*) AS total FROM agent_messages
          WHERE thread_id = ?
-           AND (kind = 'verdict' OR (kind = 'accept' AND from_agent IN ('human', 'arbitrator')))
+           AND from_agent = 'human'
+           AND kind IN ('verdict', 'accept')
            AND seq > COALESCE((
              SELECT MAX(seq) FROM agent_messages WHERE thread_id = ? AND kind = 'escalate'
            ), 0)`,
       )
       .get(threadId, threadId) as unknown as { total: number };
     return Number(row.total) > 0;
+  }
+
+  /** 取线程里最后一条满足条件的消息（用于定位 escalate / 仲裁建议） */
+  lastMessage(
+    threadId: string,
+    filter: { kind?: MessageKind; from?: AgentKey } = {},
+  ): AgentMessage | null {
+    const conditions = ['thread_id = ?'];
+    const params: string[] = [threadId];
+    if (filter.kind) {
+      conditions.push('kind = ?');
+      params.push(filter.kind);
+    }
+    if (filter.from) {
+      conditions.push('from_agent = ?');
+      params.push(filter.from);
+    }
+    const row = this.db.raw
+      .prepare(
+        `SELECT * FROM agent_messages
+         WHERE ${conditions.join(' AND ')}
+         ORDER BY seq DESC
+         LIMIT 1`,
+      )
+      .get(...params) as unknown as MessageRow | undefined;
+    return row ? mapMessage(row) : null;
   }
 
   updateThread(

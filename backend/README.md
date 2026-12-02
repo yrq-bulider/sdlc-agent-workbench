@@ -16,6 +16,8 @@
 - 多智能体对话内核：对话线程、消息表、最近 10 条滑动窗口、超窗滚动摘要压缩；
 - 评审回环：`proposal → critique → revision → … → accept / escalate`，默认只记录、可按需开启语义评审与返修；
 - 需求协商：设计发现需求缺口时提出变更请求，需求 Agent 给出补充草案，人工确认后才升版并标记下游 `stale`；
+- 仲裁：轮次用尽/连续批评/高优先级未解决时请求仲裁 Agent，读线程**全文**出建议（`uphold_review` / `uphold_generation` / `partial` / `insufficient_evidence`），**只建议不生效**，人工确认或覆写后才解除门禁；
+- 验收契约：仲裁结论必须是合法枚举且清单自洽，缺失或非法一律 `escalate` 转人工；
 - 语义评审 Agent：独立评审模型，只出问题清单不改稿；规则有 high 问题时跳过模型（省钱且避免误导）；
 - 对话只读回放接口（线程列表、线程详情、窗口与全量消息）；
 - JSON / Markdown 导出。
@@ -89,6 +91,7 @@ backend/
       agentRunner.ts        # 模式选择 + 输出校验
       reviewerAgent.ts      # 语义评审 Agent（mock / LLM，只出问题不改稿）
       requirementResponder.ts # 需求协商应答 Agent（只出补充草案，不改文档）
+      arbitrator.ts         # 仲裁 Agent（mock / LLM，只出建议不生效）
       jsonContent.ts        # 模型 JSON 容错解析
       normalize.ts          # 模型输出归一化
       playbooks.ts          # 系统提示词 / 输出结构
@@ -99,6 +102,7 @@ backend/
       reviewer.ts           # 确定性评审规则
       reviewLoop.ts         # 评审回环：critique → revision → accept / escalate
       negotiation.ts        # 需求协商：变更请求 → 补充草案 → 人工确认 → 升版
+      arbitration.ts        # 仲裁：触发归类 → 全文裁决 → 验收契约 → 人工确认
       impactAnalyzer.ts     # 追溯图影响分析
       markdown.ts           # 文档块 -> Markdown
     routes/                 # REST API
@@ -106,6 +110,7 @@ backend/
   tests/dialogue.test.ts    # 对话窗口、压缩、回放接口
   tests/reviewLoop.test.ts  # 评审回环：返修、升级、降级
   tests/negotiation.test.ts # 需求协商：开线程、应答、确认升版、拒绝、裁决门禁
+  tests/arbitration.test.ts # 仲裁：建议不生效、契约违规、人工覆写、触发归类
 ```
 
 ## 核心流程
@@ -146,6 +151,19 @@ backend/
 - 返修会产生新的 `artifact_versions` 与一条 `runs` 记录；对话消息用 `run_id` 关联运行审计。
 - 语义评审模型由 `OPENAI_REVIEW_MODEL` 指定，建议与生成模型不同（避免同模型自洽性偏差）。
 - 评审模型不可用时降级为"无额外问题"，不阻塞主流程；返修调用失败则 `escalate`，不会把整个阶段标 `failed`。
+- 仲裁模型由 `OPENAI_ARBITRATION_MODEL` 指定（留空复用评审模型）；仲裁读线程全文，不裁剪窗口。
+
+### 仲裁怎么走
+
+```text
+评审升级（escalate）
+  → POST /api/threads/:id/arbitrate            仲裁建议，线程仍 escalated
+  → POST /api/threads/:id/arbitration/confirm   人工确认（accept）或覆写（verdict）
+  → 线程 resolved，阶段才能 approve
+```
+
+- AI 建议**永远不解锁批准**：门禁只认 `escalate` 之后由 `human` 发出的 `verdict` / `accept`。
+- 契约失败（枚举非法、清单不自洽、调用异常）→ 写 `escalate` 转人工，不产生 `verdict`。
 
 ## API 一览
 
@@ -180,6 +198,10 @@ backend/
 | POST | `/api/threads/:id/respond` | 让上游 Agent 应答协商，产出补充草案（不落版） |
 | POST | `/api/change-requests/:id/confirm` | 人工确认，body `{accept, comment}`；采纳才升版 |
 | POST | `/api/threads/:id/resolve` | 人工裁决升级仲裁的线程，body `{verdict, comment}` |
+| GET | `/api/projects/:id/arbitrations` | 项目内所有待裁决线程 + 触发理由 + 已有建议 |
+| GET | `/api/threads/:id/arbitration` | 单线程的触发归类、仲裁建议原文、是否已裁决 |
+| POST | `/api/threads/:id/arbitrate` | 请求仲裁 Agent 出建议（只写消息，不改状态） |
+| POST | `/api/threads/:id/arbitration/confirm` | 人工确认/覆写建议，body `{accept, comment, verdict}` |
 | GET | `/api/runs/:id` | 单次运行记录（输入/输出/耗时） |
 
 ### 常见 409 错误码
@@ -192,8 +214,13 @@ backend/
 | `NO_ARTIFACTS` | 本阶段没有可批准产物 |
 | `UNRESOLVED_REVIEW_ISSUES` | 有高优先级评审问题，不能批准 |
 | `PENDING_NEGOTIATION` | 本阶段被要求补充，协商尚未确认/拒绝 |
-| `ESCALATED_UNRESOLVED` | 有升级仲裁的线程还没裁决 |
+| `ESCALATED_UNRESOLVED` | 有升级仲裁的线程还没人工裁决（AI 建议不算） |
 | `NO_RESPONSE` | 协商还没应答（或应答是 clarify），不能确认升版 |
+| `NO_ARBITRATION` | 尚未请求仲裁建议，不能人工确认 |
+| `ALREADY_ARBITRATED` | 该线程已有仲裁建议，请确认或覆写 |
+| `ALREADY_RESOLVED` | 线程已有裁决记录 |
+| `THREAD_NOT_ESCALATED` | 线程没有升级，不需要仲裁 |
+| `VERDICT_REQUIRED` | 不采纳建议时必须给人工裁决结论 |
 | `ANSWER_REQUIRED` | 回答为空且未使用默认值 |
 
 ## 用 PowerShell 跑一遍
@@ -296,6 +323,7 @@ Invoke-RestMethod -Method Patch -Uri "$base/api/artifacts/$artifactId" -ContentT
 - 强制 JSON 输出；失败时去掉 `response_format` 再试一次；
 - 输出会经过 `normalize.ts` 归一化和 Zod 校验；
 - 语义评审走 `OPENAI_REVIEW_MODEL`（未配置时退回 `OPENAI_MODEL`，并在启动时打印自洽性偏差警告）；
+- 仲裁走 `OPENAI_ARBITRATION_MODEL`（未配置时依次退回评审模型、生成模型），结论必须通过验收契约校验；
 - 若模型输出不合法，会返回 500 并记录运行失败，不会写入半成品。
 
 ## 测试
@@ -313,13 +341,15 @@ npm test
 - 评审对话：record 模式记录 proposal / accept，full 模式跑通 critique → revision → accept；
 - 确定性 high 问题跳过语义评审、轮次用尽升级仲裁、评审模型故障降级；
 - 需求协商：设计提出变更 → 需求应答（不落版）→ 人工确认升版 v2 → 下游 stale；
-- 协商拒绝不升版、重复运行不重复开线程、`clarify` 不能确认、升级仲裁必须裁决才能批准。
+- 协商拒绝不升版、重复运行不重复开线程、`clarify` 不能确认、升级仲裁必须裁决才能批准；
+- 仲裁：请求建议后线程仍为 `escalated`（AI 建议不解锁批准）、人工确认后放行、人工覆写留痕；
+- 仲裁验收契约：verdict 非法枚举 / `uphold_review` 空清单 / `partial` 缺单边清单 / Agent 抛错，四种都转人工且不产生 verdict；
+- 触发归类：两轮批评同一问题同时标记 `repeated_critique` 与 `unresolved_high`。
 
 ## 当前未做（下一步）
 
-- 仲裁 Agent 的实际裁决建议（当前只有人工裁决入口 `resolve`，F5 补 Agent）；
 - Autopilot 作业层（断点续跑、干预邮箱）、阶段锚定与编码 Agent；
-- 多模型路由（按角色分配生成 / 评审 / 仲裁模型，F6）；
+- 多模型路由（按角色分配生成 / 评审 / 仲裁模型，F6；当前仲裁模型走 `OPENAI_ARBITRATION_MODEL`）；
 - SSE/WebSocket 流式输出（目前 `run` 是同步返回，前端可轮询 `GET /api/runs/:id`）；
 - DOCX / PDF / XLSX 导出（当前是 JSON + Markdown）；
 - 用户认证、多租户、权限；
