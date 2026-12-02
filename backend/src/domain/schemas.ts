@@ -1,4 +1,7 @@
 import { z } from 'zod';
+import { STAGE_KEYS } from './stages';
+
+const StageKeySchema = z.enum(STAGE_KEYS);
 
 const blockBase = {
   id: z.string().min(1),
@@ -150,6 +153,8 @@ export const CreateProjectSchema = z.object({
     )
     .default({}),
   glossary: z.record(z.string(), z.string()).default({}),
+  /** 切入点：从某个阶段开始（anchor），其余阶段由系统反推补齐 */
+  anchorStage: StageKeySchema.nullish(),
 });
 
 export const UpdateProjectSchema = z.object({

@@ -18,6 +18,7 @@ import type { DialogueRepo } from './db/dialogueRepo';
 import type { DialogueWindow } from './services/dialogueWindow';
 import type { NegotiationService } from './services/negotiation';
 import type { ArbitrationService } from './services/arbitration';
+import type { AnchoringService } from './services/anchoring';
 import type { Orchestrator } from './services/orchestrator';
 import type { ImpactAnalyzer } from './services/impactAnalyzer';
 
@@ -42,5 +43,6 @@ export interface AppContext {
   arbitrator: Arbitrator;
   arbitration: ArbitrationService;
   negotiation: NegotiationService;
+  anchoring: AnchoringService;
   orchestrator: Orchestrator;
 }

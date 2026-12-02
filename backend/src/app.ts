@@ -30,6 +30,7 @@ import { DeterministicCompressor, DialogueWindow } from './services/dialogueWind
 import { ImpactAnalyzer } from './services/impactAnalyzer';
 import { NegotiationService } from './services/negotiation';
 import { ArbitrationService } from './services/arbitration';
+import { AnchoringService } from './services/anchoring';
 import { Orchestrator } from './services/orchestrator';
 import type { AppContext } from './context';
 import { AppError } from './lib/errors';
@@ -44,6 +45,7 @@ import { dialogueRoutes } from './routes/dialogue';
 import { negotiationRoutes } from './routes/negotiations';
 import { arbitrationRoutes } from './routes/arbitration';
 import { modelRoutes } from './routes/models';
+import { anchoringRoutes } from './routes/anchoring';
 
 export interface BuildAppOptions {
   dbPath?: string;
@@ -117,6 +119,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
     ? new LlmArbitrator(modelRouter)
     : new MockArbitrator();
   const arbitration = new ArbitrationService({ dialogue, arbitrator });
+  const anchoring = new AnchoringService({ projects, stages, artifacts });
 
   const ctx: AppContext = {
     config,
@@ -139,6 +142,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
     arbitrator,
     arbitration,
     negotiation,
+    anchoring,
     orchestrator: undefined as unknown as Orchestrator,
   };
 
@@ -250,6 +254,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
   await negotiationRoutes(app, ctx);
   await arbitrationRoutes(app, ctx);
   await modelRoutes(app, ctx);
+  await anchoringRoutes(app, ctx);
 
   app.addHook('onClose', async () => {
     db.close();

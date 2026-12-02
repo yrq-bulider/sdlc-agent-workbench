@@ -19,6 +19,8 @@ interface ArtifactRow {
   title: string;
   status: string;
   current_version_id: string | null;
+  inferred: number | null;
+  inferred_confirmed_at: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -54,6 +56,8 @@ function mapArtifact(row: ArtifactRow): Artifact {
     title: row.title,
     status: row.status as ArtifactStatus,
     currentVersionId: row.current_version_id,
+    inferred: Number(row.inferred ?? 0) === 1,
+    inferredConfirmedAt: row.inferred_confirmed_at ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -164,8 +168,10 @@ export class ArtifactRepo {
     draft: ArtifactDraft,
     diagrams: DiagramDraft[],
     changeSummary = 'AI 生成',
+    options: { inferred?: boolean } = {},
   ): ArtifactDetail {
     const timestamp = nowIso();
+    const inferred = options.inferred === true;
     const existingRow = this.db.raw
       .prepare(
         `SELECT * FROM artifacts WHERE project_id = ? AND stage_key = ? AND key = ?`,
@@ -188,8 +194,9 @@ export class ArtifactRepo {
       this.db.raw
         .prepare(
           `INSERT INTO artifacts
-            (id, project_id, stage_key, key, type, title, status, current_version_id, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, 'draft', NULL, ?, ?)`,
+            (id, project_id, stage_key, key, type, title, status, current_version_id,
+             inferred, inferred_confirmed_at, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, 'draft', NULL, ?, NULL, ?, ?)`,
         )
         .run(
           artifactId,
@@ -198,6 +205,7 @@ export class ArtifactRepo {
           draft.key,
           draft.type,
           draft.title,
+          inferred ? 1 : 0,
           timestamp,
           timestamp,
         );
@@ -238,10 +246,20 @@ export class ArtifactRepo {
     this.db.raw
       .prepare(
         `UPDATE artifacts
-         SET type = ?, title = ?, status = 'draft', current_version_id = ?, updated_at = ?
+         SET type = ?, title = ?, status = 'draft', current_version_id = ?,
+             inferred = ?, inferred_confirmed_at = ?, updated_at = ?
          WHERE id = ?`,
       )
-      .run(draft.type, draft.title, versionId, timestamp, artifactId);
+      .run(
+        draft.type,
+        draft.title,
+        versionId,
+        inferred ? 1 : 0,
+        // 重新生成即作废上一次确认：内容变了，确认不能沿用
+        null,
+        timestamp,
+        artifactId,
+      );
 
     return this.getById(artifactId) as ArtifactDetail;
   }
@@ -301,6 +319,21 @@ export class ArtifactRepo {
          WHERE project_id = ? AND stage_key = ?`,
       )
       .run(nowIso(), projectId, stageKey);
+  }
+
+  /**
+   * 人工确认"反推产物"（ADR Q1）。
+   * 只有确认过的反推产物才能作为下游依据，避免模型把编造的需求当成事实。
+   */
+  confirmInferred(projectId: string, stageKey: StageKey): ArtifactDetail[] {
+    const timestamp = nowIso();
+    this.db.raw
+      .prepare(
+        `UPDATE artifacts SET inferred_confirmed_at = ?, updated_at = ?
+         WHERE project_id = ? AND stage_key = ? AND inferred = 1`,
+      )
+      .run(timestamp, timestamp, projectId, stageKey);
+    return this.listByStage(projectId, stageKey);
   }
 
   private withCurrentVersion(artifact: Artifact): ArtifactDetail {
