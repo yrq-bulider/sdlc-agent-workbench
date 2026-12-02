@@ -471,7 +471,14 @@ function buildDesign(input: StageInput): StageOutput {
       { from: 'API-04', to: 'UC-04', relation: 'implements' },
       { from: 'TBL-03', to: 'MOD-01', relation: 'depends_on' },
     ],
-    changeRequests: [],
+    changeRequests: [
+      {
+        id: 'CR-DESIGN-001',
+        description: '核心业务失败时的回滚与补偿规则没有需求依据，建议在需求中补充为独立非功能需求',
+        reason: '异常路径缺少需求条款，接口错误码与测试用例无法对齐',
+        suggestedScope: ['NFR-004'],
+      },
+    ],
     selfCheck: [
       { id: 'C-201', label: '每个 P0 需求有设计落点', passed: frIds.length > 0 },
       { id: 'C-202', label: '关键场景有时序图', passed: true },

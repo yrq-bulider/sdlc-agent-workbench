@@ -195,6 +195,34 @@ context =
 - 协商记录复用 `change_requests`，新增 `thread_id` 字段关联对话线程。
 - 需求升版走现有 `artifact_versions`，`change_summary` 写入"由设计阶段协商触发"。
 
+### 5.1 实现约定（F4 落地）
+
+实际链路与上面草案的差异，以本节为准：
+
+```text
+design 运行产出 changeRequests
+  → 编排器为每条草案开一个 negotiation 线程（stage_key=design, target_stage=requirements）
+  → design → requirements  : proposal（携带 changeRequestId / impact）
+  → requirements → design  : proposal（decision=accept/counter）或 critique（decision=clarify）
+  → 人工 confirm(accept=false) → reject → 线程 aborted，需求不动
+  → 人工 confirm(accept=true)  → directive（human）+ revision（requirements→design）
+```
+
+| 约定 | 取值 | 理由 |
+|---|---|---|
+| 线程方向 | `stage_key` = 发起方，`target_stage` = 被请求方 | 一个字段无法同时表达"谁在等"和"等谁"；门禁要按被请求方判断 |
+| 变更来源 | `change_requests.source = manual / agent` | 人工提的变更仍走 `apply`（直接标 stale），协商产生的走 `confirm` |
+| 应答落点 | `change_requests.response_json` | 确认前不落版（C2）；同时便于前端预览待确认内容 |
+| 补充方式 | 只允许 `add_requirement` / `update_requirement` 两种增量动作 | 整篇重写会覆盖人工编辑（`origin=human` 保护机制失效） |
+| 升版后状态 | 需求阶段 `awaiting_approval`，下游全部 `stale` | 文档变了就必须重新批准；下游不自动重跑（E2） |
+| 去重 | 同阶段同描述的未闭环变更不再开新线程 | 阶段重跑不应刷出一堆相同的协商 |
+| clarify | 线程保持 `open`，不给 operations | 此时 `confirm(accept=true)` 返回 `NO_RESPONSE`，必须继续追问或拒绝 |
+
+**门禁新增两条**（`approveStage`）：
+
+1. `PENDING_NEGOTIATION`：本阶段是某条未闭环协商的被请求方时，不能批准。
+2. `ESCALATED_UNRESOLVED`：本阶段存在 `escalated` 线程且没有裁决记录（`verdict`，或 human 的 `accept`）时，不能批准——这条修正了 F3 遗留的"escalate 只是换状态名"问题。
+
 ## 6. 仲裁
 
 ### 6.1 触发条件
@@ -208,6 +236,7 @@ context =
 - 输入：线程全文 + 相关产物 + 追溯边。
 - 输出：`verdict`，含 `decision` / `rationale` / `confidence`。
 - **效力：仅建议，`requiresHumanConfirm` 恒为 true**。人工确认后由编排器落地；未确认则流程停在该步。
+- F4 已提供人工裁决入口 `POST /api/threads/:id/resolve`（写 `verdict` 消息并关闭线程）；F5 再补仲裁 Agent 的建议生成，裁决权不下放给模型。
 
 ### 6.3 验收契约（借鉴 TeamFlow）
 

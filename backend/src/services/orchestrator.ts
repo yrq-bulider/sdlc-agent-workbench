@@ -1,4 +1,5 @@
 import type { StageKey } from '../domain/stages';
+import type { DialogueThread } from '../domain/dialogue';
 import { getStageDefinition, isStageKey, STAGE_DEFINITIONS } from '../domain/stages';
 import type { DiagramDraft, StageOutput } from '../domain/schemas';
 import type {
@@ -20,6 +21,12 @@ import type { SemanticReviewer } from '../agents/reviewerAgent';
 import { buildStageInput } from './contextBuilder';
 import { reviewStageOutput } from './reviewer';
 import { ReviewLoop, type ReviewLoopResult, type ReviewMode } from './reviewLoop';
+import {
+  NegotiationService,
+  type ConfirmInput,
+  type ConfirmResult,
+  type OpenedNegotiation,
+} from './negotiation';
 import type { ImpactAnalyzer } from './impactAnalyzer';
 import type { ArtifactRepo } from '../db/artifactRepo';
 import type { ProjectRepo, StageRepo } from '../db/projectStageRepo';
@@ -50,6 +57,7 @@ export interface OrchestratorDeps {
   dialogue: DialogueRepo;
   dialogueWindow: DialogueWindow;
   semanticReviewer: SemanticReviewer;
+  negotiation: NegotiationService;
   /** full 模式下的默认返修轮次上限（ADR B3：2 轮） */
   reviewMaxRounds: number;
 }
@@ -70,6 +78,8 @@ export interface RunStageResult {
   blockingQuestions: Question[];
   /** 本轮评审对话的结论；未进入评审（有阻塞问题 / reviewMode=off）时为 null */
   review: ReviewLoopResult | null;
+  /** 本轮提出并开启的协商（下游发现上游缺口时） */
+  negotiations: OpenedNegotiation[];
 }
 
 export interface ProjectDetail {
@@ -267,6 +277,24 @@ export class Orchestrator {
       }
 
       const blockingFinal = this.deps.questions.openBlocking(projectId, stageKey);
+
+      // 下游阶段在产物里提出的变更请求 → 开启与上游的协商线程（不自动改上游文档）
+      let negotiations: OpenedNegotiation[] = [];
+      const negotiationTarget = this.resolveNegotiationTarget(definition);
+      if (
+        blockingFinal.length === 0 &&
+        negotiationTarget &&
+        result.output.changeRequests.length > 0
+      ) {
+        negotiations = this.deps.negotiation.openFromStageOutput({
+          projectId,
+          originStage: stageKey,
+          targetStage: negotiationTarget,
+          drafts: result.output.changeRequests,
+          runId: run.id,
+        });
+      }
+
       this.deps.stages.updateStatus(
         projectId,
         stageKey,
@@ -281,6 +309,7 @@ export class Orchestrator {
         reviews: this.deps.reviews.listByStage(projectId, stageKey),
         blockingQuestions: blockingFinal,
         review,
+        negotiations,
       };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -340,6 +369,29 @@ export class Orchestrator {
     if (highIssues.length > 0) {
       throw conflict('UNRESOLVED_REVIEW_ISSUES', '存在高优先级评审问题，不能批准', {
         issues: highIssues,
+      });
+    }
+
+    // 协商未闭环时不能批准：上游被要求补充的内容还没被人工确认（ADR C2）
+    const pendingNegotiations = this.deps.dialogue
+      .findThreads(projectId, { type: 'negotiation', targetStage: stageKey })
+      .filter((thread) => thread.status === 'open');
+    if (pendingNegotiations.length > 0) {
+      throw conflict('PENDING_NEGOTIATION', '存在未闭环的需求协商，确认或拒绝后才能批准', {
+        threads: pendingNegotiations.map((thread) => ({
+          id: thread.id,
+          subject: thread.subject,
+        })),
+      });
+    }
+
+    // 升级仲裁的阶段必须留下裁决记录；否则 escalate 只是换个状态名
+    const unresolvedEscalations = this.deps.dialogue
+      .findThreads(projectId, { status: 'escalated' })
+      .filter((thread) => thread.stageKey === stageKey && !this.deps.dialogue.hasResolution(thread.id));
+    if (unresolvedEscalations.length > 0) {
+      throw conflict('ESCALATED_UNRESOLVED', '存在未裁决的升级仲裁，裁决后才能批准', {
+        threads: unresolvedEscalations.map((thread) => ({ id: thread.id, subject: thread.subject })),
       });
     }
 
@@ -512,6 +564,50 @@ export class Orchestrator {
     const staleStages = this.deps.stages.markStale(change.projectId, change.impact.stages);
     const updated = this.deps.changes.markApplied(id) as ChangeRequest;
     return { change: updated, staleStages };
+  }
+
+  /** 需求 Agent 应答协商：产出补充草案，不改文档（等人工确认） */
+  async respondNegotiation(threadId: string): Promise<{
+    thread: Awaited<ReturnType<NegotiationService['respond']>>['thread'];
+    change: ChangeRequest;
+    response: Awaited<ReturnType<NegotiationService['respond']>>['response'];
+  }> {
+    return this.deps.negotiation.respond(threadId);
+  }
+
+  /** 人工确认协商结论：采纳才升版并标记下游 stale */
+  confirmNegotiation(changeRequestId: string, input: ConfirmInput): ConfirmResult {
+    return this.deps.negotiation.confirm(changeRequestId, input);
+  }
+
+  /** 人工裁决升级仲裁的线程（F5 会在此之上增加仲裁 Agent 的建议） */
+  resolveThread(threadId: string, input: { verdict: string; comment?: string }) {
+    return this.deps.negotiation.resolveThread(threadId, input);
+  }
+
+  listNegotiations(projectId: string): Array<{
+    thread: DialogueThread;
+    change: ChangeRequest | null;
+  }> {
+    const project = this.deps.projects.get(projectId);
+    if (!project) throw notFound('项目不存在');
+    return this.deps.dialogue.findThreads(projectId, { type: 'negotiation' }).map((thread) => ({
+      thread,
+      change: this.deps.changes.findByThread(thread.id),
+    }));
+  }
+
+  /**
+   * 变更请求由下游发给谁：默认发往第一个必需上游（design → requirements）。
+   * 立项阶段没有上游，不产生协商。
+   */
+  private resolveNegotiationTarget(definition: {
+    key: StageKey;
+    requiredUpstream: StageKey[];
+  }): StageKey | null {
+    const upstream = definition.requiredUpstream[0];
+    if (!upstream || upstream === definition.key) return null;
+    return upstream;
   }
 
   exportProject(projectId: string): {

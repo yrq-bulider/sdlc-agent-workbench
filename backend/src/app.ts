@@ -17,9 +17,15 @@ import {
   MockSemanticReviewer,
   type SemanticReviewer,
 } from './agents/reviewerAgent';
+import {
+  LlmRequirementResponder,
+  MockRequirementResponder,
+  type RequirementResponder,
+} from './agents/requirementResponder';
 import { DialogueRepo } from './db/dialogueRepo';
 import { DialogueWindow } from './services/dialogueWindow';
 import { ImpactAnalyzer } from './services/impactAnalyzer';
+import { NegotiationService } from './services/negotiation';
 import { Orchestrator } from './services/orchestrator';
 import type { AppContext } from './context';
 import { AppError } from './lib/errors';
@@ -31,6 +37,7 @@ import { traceRoutes } from './routes/trace';
 import { changeRoutes } from './routes/changes';
 import { runRoutes } from './routes/runs';
 import { dialogueRoutes } from './routes/dialogue';
+import { negotiationRoutes } from './routes/negotiations';
 
 export interface BuildAppOptions {
   dbPath?: string;
@@ -82,6 +89,21 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
     config.llmMode === 'openai' && config.openai.apiKey
       ? new LlmSemanticReviewer(config)
       : new MockSemanticReviewer();
+  const requirementResponder: RequirementResponder =
+    config.llmMode === 'openai' && config.openai.apiKey
+      ? new LlmRequirementResponder(config)
+      : new MockRequirementResponder();
+  const negotiation = new NegotiationService({
+    db,
+    stages,
+    artifacts,
+    changes,
+    traces,
+    dialogue,
+    dialogueWindow,
+    impactAnalyzer,
+    responder: requirementResponder,
+  });
 
   const ctx: AppContext = {
     config,
@@ -99,6 +121,8 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
     agentRunner,
     impactAnalyzer,
     semanticReviewer,
+    requirementResponder,
+    negotiation,
     orchestrator: undefined as unknown as Orchestrator,
   };
 
@@ -117,6 +141,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
     dialogue,
     dialogueWindow,
     semanticReviewer,
+    negotiation,
     reviewMaxRounds: config.reviewMaxRounds,
   });
 
@@ -195,6 +220,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
   await changeRoutes(app, ctx);
   await runRoutes(app, ctx);
   await dialogueRoutes(app, ctx);
+  await negotiationRoutes(app, ctx);
 
   app.addHook('onClose', async () => {
     db.close();

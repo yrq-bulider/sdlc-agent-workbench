@@ -1,4 +1,5 @@
 import type { QuestionDraft, TraceLink } from '../domain/schemas';
+import type { NegotiationResponse } from '../domain/negotiation';
 import type { StageKey } from '../domain/stages';
 import type {
   ChangeRequest,
@@ -74,6 +75,10 @@ interface ChangeRow {
   reason: string | null;
   impact_json: string | null;
   status: string;
+  thread_id: string | null;
+  source: string | null;
+  origin_stage: string | null;
+  response_json: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -145,6 +150,10 @@ function mapChange(row: ChangeRow): ChangeRequest {
     description: row.description,
     reason: row.reason,
     impact: parseJson<ImpactResult | null>(row.impact_json, null),
+    source: (row.source as ChangeRequest['source']) ?? 'manual',
+    originStage: (row.origin_stage as StageKey | null) ?? null,
+    threadId: row.thread_id,
+    response: parseJson<NegotiationResponse | null>(row.response_json, null),
     status: row.status as ChangeRequest['status'],
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -458,14 +467,18 @@ export class ChangeRepo {
     description: string;
     reason?: string;
     impact: ImpactResult;
+    source?: 'manual' | 'agent';
+    originStage?: StageKey;
+    threadId?: string;
+    status?: ChangeRequest['status'];
   }): ChangeRequest {
     const timestamp = nowIso();
     const id = newId();
     this.db.raw
       .prepare(
         `INSERT INTO change_requests
-          (id, project_id, description, reason, impact_json, status, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, 'analyzed', ?, ?)`,
+          (id, project_id, description, reason, impact_json, status, thread_id, source, origin_stage, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -473,6 +486,10 @@ export class ChangeRepo {
         input.description,
         input.reason ?? null,
         JSON.stringify(input.impact),
+        input.status ?? 'analyzed',
+        input.threadId ?? null,
+        input.source ?? 'manual',
+        input.originStage ?? null,
         timestamp,
         timestamp,
       );
@@ -495,6 +512,29 @@ export class ChangeRepo {
     return rows.map(mapChange);
   }
 
+  findByThread(threadId: string): ChangeRequest | null {
+    const row = this.db.raw
+      .prepare('SELECT * FROM change_requests WHERE thread_id = ? ORDER BY created_at DESC LIMIT 1')
+      .get(threadId) as unknown as ChangeRow | undefined;
+    return row ? mapChange(row) : null;
+  }
+
+  /** 同源同类变更是否已存在（避免同一阶段重复跑时刷出一堆相同变更请求） */  findOpenByOrigin(
+    projectId: string,
+    originStage: StageKey,
+    description: string,
+  ): ChangeRequest | null {
+    const row = this.db.raw
+      .prepare(
+        `SELECT * FROM change_requests
+         WHERE project_id = ? AND origin_stage = ? AND description = ?
+           AND status IN ('proposed', 'answered')
+         ORDER BY created_at DESC LIMIT 1`,
+      )
+      .get(projectId, originStage, description) as unknown as ChangeRow | undefined;
+    return row ? mapChange(row) : null;
+  }
+
   updateImpact(id: string, impact: ImpactResult): ChangeRequest | null {
     this.db.raw
       .prepare(
@@ -504,12 +544,26 @@ export class ChangeRepo {
     return this.get(id);
   }
 
-  markApplied(id: string): ChangeRequest | null {
+  /** 需求 Agent 给出补充草案：先入库，等人工确认（ADR C2 不允许自动升版） */
+  setResponse(id: string, response: NegotiationResponse): ChangeRequest | null {
     this.db.raw
       .prepare(
-        `UPDATE change_requests SET status = 'applied', updated_at = ? WHERE id = ?`,
+        `UPDATE change_requests
+         SET response_json = ?, status = 'answered', updated_at = ?
+         WHERE id = ?`,
       )
-      .run(nowIso(), id);
+      .run(JSON.stringify(response), nowIso(), id);
     return this.get(id);
+  }
+
+  setStatus(id: string, status: ChangeRequest['status']): ChangeRequest | null {
+    this.db.raw
+      .prepare('UPDATE change_requests SET status = ?, updated_at = ? WHERE id = ?')
+      .run(status, nowIso(), id);
+    return this.get(id);
+  }
+
+  markApplied(id: string): ChangeRequest | null {
+    return this.setStatus(id, 'applied');
   }
 }

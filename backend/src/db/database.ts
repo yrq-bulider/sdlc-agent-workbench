@@ -24,11 +24,24 @@ export class Database {
    * 先读 PRAGMA table_info 判断列是否存在，再决定是否加列。
    */
   private migrate(): void {
-    const columns = this.raw
-      .prepare('PRAGMA table_info(change_requests)')
+    this.ensureColumns('change_requests', [
+      ['thread_id', 'TEXT'],
+      ['source', "TEXT NOT NULL DEFAULT 'manual'"],
+      ['origin_stage', 'TEXT'],
+      ['response_json', 'TEXT'],
+    ]);
+    this.ensureColumns('dialogue_threads', [['target_stage', 'TEXT']]);
+  }
+
+  /** 逐列检查后补列，可重复执行；表不存在时直接跳过（由 SCHEMA_SQL 负责建表） */
+  private ensureColumns(table: string, columns: Array<[string, string]>): void {
+    const existing = this.raw
+      .prepare(`PRAGMA table_info(${table})`)
       .all() as unknown as Array<{ name: string }>;
-    if (!columns.some((column) => column.name === 'thread_id')) {
-      this.raw.exec('ALTER TABLE change_requests ADD COLUMN thread_id TEXT;');
+    if (existing.length === 0) return;
+    for (const [name, definition] of columns) {
+      if (existing.some((column) => column.name === name)) continue;
+      this.raw.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${definition};`);
     }
   }
 

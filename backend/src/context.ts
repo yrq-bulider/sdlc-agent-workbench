@@ -11,8 +11,10 @@ import type {
 } from './db/workflowRepo';
 import type { AgentRunner } from './agents/agentRunner';
 import type { SemanticReviewer } from './agents/reviewerAgent';
+import type { RequirementResponder } from './agents/requirementResponder';
 import type { DialogueRepo } from './db/dialogueRepo';
 import type { DialogueWindow } from './services/dialogueWindow';
+import type { NegotiationService } from './services/negotiation';
 import type { Orchestrator } from './services/orchestrator';
 import type { ImpactAnalyzer } from './services/impactAnalyzer';
 
@@ -32,5 +34,7 @@ export interface AppContext {
   agentRunner: AgentRunner;
   impactAnalyzer: ImpactAnalyzer;
   semanticReviewer: SemanticReviewer;
+  requirementResponder: RequirementResponder;
+  negotiation: NegotiationService;
   orchestrator: Orchestrator;
 }

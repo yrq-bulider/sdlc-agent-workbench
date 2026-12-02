@@ -125,6 +125,11 @@ CREATE TABLE IF NOT EXISTS change_requests (
   impact_json TEXT,
   status TEXT NOT NULL DEFAULT 'analyzed',
   thread_id TEXT,
+  -- manual=人工提出的变更；agent=下游阶段（如设计）在协商中提出的补充建议
+  source TEXT NOT NULL DEFAULT 'manual',
+  origin_stage TEXT,
+  -- 需求 Agent 给出的补充草案（确认后才落到需求产物，ADR C2）
+  response_json TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -138,6 +143,8 @@ CREATE TABLE IF NOT EXISTS dialogue_threads (
   id TEXT PRIMARY KEY,
   project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
   stage_key TEXT NOT NULL,
+  -- 协商类线程：stage_key 是发起方（如 design），target_stage 是被要求补充的一方（如 requirements）
+  target_stage TEXT,
   type TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'open',
   round INTEGER NOT NULL DEFAULT 0,
