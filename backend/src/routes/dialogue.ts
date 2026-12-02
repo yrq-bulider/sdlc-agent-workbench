@@ -26,10 +26,11 @@ export async function dialogueRoutes(app: FastifyInstance, ctx: AppContext): Pro
 
     return {
       projectId: id,
+      // 与 /api/threads/:id 保持同一形状：thread 单独一层，附加统计并列
       items: threads.map((thread) => {
         const context = ctx.dialogueWindow.buildContext(thread.id);
         return {
-          ...thread,
+          thread,
           messageCount: ctx.dialogue.listMessages(thread.id).length,
           compactedCount: context.compactedCount,
           windowSize: context.messages.length,

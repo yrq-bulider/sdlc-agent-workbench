@@ -220,11 +220,21 @@ export interface ThreadDetail {
   messages: AgentMessage[]
 }
 
+/** 需求增量动作：后端只允许增量修改需求，避免整篇重写覆盖人工编辑 */
+export type RequirementOperation =
+  | { op: 'add_requirement'; reqId: string; text: string; priority: 'P0' | 'P1' | 'P2'; reason?: string }
+  | { op: 'update_requirement'; reqId: string; text?: string; priority?: 'P0' | 'P1' | 'P2'; reason?: string }
+
 export interface NegotiationResponse {
   decision: 'accept' | 'counter' | 'clarify'
-  reasoning: string
-  operations: Array<{ op: 'add' | 'update' | 'remove'; target: string; content: string }>
-  risks: string[]
+  summary: string
+  /** 目标产物 key，默认 srs */
+  artifactKey: string
+  operations: RequirementOperation[]
+  /** 判断理由（后端字段名 rationale） */
+  rationale?: string
+  /** 上游给不出结论时的待确认问题 */
+  openQuestions: string[]
 }
 
 export interface ChangeRequest {
@@ -247,18 +257,46 @@ export interface NegotiationItem {
   change: ChangeRequest
 }
 
-export interface ArbitrationSuggestion {
-  id: string
-  threadId: string
-  decision: { verdict: string; reasoning: string; evidence: string[] }
-  requiresHumanConfirm: boolean
-  createdAt: string
+/** POST /api/threads/:id/arbitrate 的返回：请求建议本身不改变线程状态 */
+export interface ArbitrationResult {
+  thread: DialogueThread
+  scan: ArbitrationScan
+  decision: ArbitrationPayload | null
+  contract: { passed: boolean; errors: string[] }
+  arbitrator: string
+}
+
+export interface ArbitrationScan {
+  escalated: boolean
+  triggers: string[]
+  issues: Array<{ severity: string; location: string; message: string }>
+  escalationReason: string | null
+  critiqueRounds: number
+  messageCount: number
 }
 
 export interface ArbitrationItem {
   thread: DialogueThread
+  scan: ArbitrationScan
+  /** kind=verdict 的仲裁消息；payload 内含 verdict / rationale / confidence / issues 清单 */
+  arbitration: AgentMessage | null
+  resolved: boolean
+}
+
+/** 仲裁建议消息的 payload 形状（后端 decision + 证据一起写入） */
+export interface ArbitrationPayload {
+  verdict: string
+  rationale: string
+  confidence: number
+  acceptedIssues: string[]
+  rejectedIssues: string[]
+  recommendations: string[]
+  requiresHumanConfirm: true
   triggers: string[]
-  suggestion: ArbitrationSuggestion | null
+  escalationReason: string | null
+  issues: string[]
+  evidence: { messages: number; critiques: number; readFullThread: boolean }
+  arbitrator: string
 }
 
 export interface CompletionPlan {

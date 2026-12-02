@@ -11,8 +11,25 @@ import { notFound } from '../lib/errors';
 const ProjectParams = z.object({ id: z.string().min(1) });
 
 export async function projectRoutes(app: FastifyInstance, ctx: AppContext): Promise<void> {
+  /**
+   * 列表带上各阶段状态与进度：前端卡片要画阶段点与进度条。
+   * 这里直接查阶段表、不逐项目调 getProjectDetail，避免列表 N+1 重查询。
+   */
   app.get('/api/projects', async () => {
-    return { items: ctx.projects.list() };
+    const items = ctx.projects.list().map((project) => {
+      const stages = ctx.stages.listByProject(project.id);
+      const approved = stages.filter((stage) => stage.status === 'approved').length;
+      return {
+        project,
+        stages,
+        progress: {
+          approved,
+          total: stages.length,
+          percent: stages.length === 0 ? 0 : Math.round((approved / stages.length) * 100),
+        },
+      };
+    });
+    return { items };
   });
 
   app.post('/api/projects', async (request, reply) => {
