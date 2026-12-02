@@ -19,6 +19,8 @@ import type {
   Stage,
   StageDetail,
   StageKey,
+  StageMaterial,
+  StageMaterialDetail,
   ThreadDetail,
   ThreadSummary,
   TraceGraph,
@@ -53,6 +55,10 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       // 非 JSON 错误体，保留默认
     }
     throw new ApiRequestError(response.status, error)
+  }
+  // 204 无响应体（如删除项目），不能直接 json()
+  if (response.status === 204 || response.headers.get('content-length') === '0') {
+    return undefined as T
   }
   return (await response.json()) as T
 }
@@ -90,7 +96,18 @@ export const api = {
       `/api/projects/${id}/stages/${stage}/confirm-inferred`,
     ),
 
-  listArtifacts: (id: string) => request<{ items: ArtifactDetail[] }>(`/api/projects/${id}/artifacts`),
+  /* ---------- 阶段材料 ---------- */
+  listMaterials: (id: string, stage: StageKey) =>
+    request<{ items: StageMaterial[] }>(`/api/projects/${id}/stages/${stage}/materials`),
+  uploadMaterial: (
+    id: string,
+    stage: StageKey,
+    body: { filename: string; mimeType?: string; text?: string; contentBase64?: string },
+  ) => post<StageMaterialDetail>(`/api/projects/${id}/stages/${stage}/materials`, body),
+  getMaterial: (materialId: string) => request<StageMaterialDetail>(`/api/materials/${materialId}`),
+  deleteMaterial: (materialId: string) =>
+    request<{ deleted: boolean }>(`/api/materials/${materialId}`, { method: 'DELETE' }),
+  materialContentUrl: (materialId: string) => `/api/materials/${materialId}/content`,
 
   answerQuestion: (id: string, answer: string) =>
     post<{ question: Question; stageDetail: StageDetail }>(`/api/questions/${id}/answer`, { answer }),

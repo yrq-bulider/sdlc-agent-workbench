@@ -92,6 +92,11 @@ function projectConstraintRows(input: StageInput): string[][] {
   ]);
 }
 
+/** 一句话描述可能自带句末标点，拼进长句时去掉，避免出现「。。」 */
+function sentence(value: string): string {
+  return value.trim().replace(/[。．.!！?？]+$/, '');
+}
+
 function buildInitiation(input: StageInput): StageOutput {
   const f = new BlockFactory('feasibility');
   const goals =
@@ -110,7 +115,7 @@ function buildInitiation(input: StageInput): StageOutput {
         [
           f.heading('可行性分析报告', 1),
           f.paragraph(
-            `${input.project.name}：${input.project.oneLiner}。本阶段的目标是确认项目值得做、可以做、以及先做到什么程度。`,
+            `${input.project.name}：${sentence(input.project.oneLiner)}。本阶段的目标是确认项目值得做、可以做、以及先做到什么程度。`,
           ),
           f.heading('1. 项目目标'),
           f.list(goals),
@@ -193,7 +198,7 @@ function buildRequirements(input: StageInput): StageOutput {
           ),
           f.heading('1. 引言'),
           f.paragraph(
-            `项目一句话：${input.project.oneLiner}。目标用户是课程项目面向的普通用户和管理员。`,
+            `项目一句话：${sentence(input.project.oneLiner)}。目标用户是课程项目面向的普通用户和管理员。`,
           ),
           f.heading('2. 干系人'),
           f.table(
@@ -828,6 +833,55 @@ function attachReviewResponse(output: StageOutput, review: StageInput['review'])
   };
 }
 
+const MATERIAL_KIND_LABELS: Record<string, string> = {
+  diagram: '图表',
+  image: '图片',
+  document: '文档',
+  code: '代码',
+  data: '数据',
+};
+
+/**
+ * 用户上传了阶段材料时，产物必须以材料为依据：
+ * 在首个产物顶部声明"依据的上传材料"，其余内容标注为智能体补齐、待人工确认。
+ */
+function attachMaterials(output: StageOutput, materials: StageInput['materials']): StageOutput {
+  if (!materials || materials.length === 0) return output;
+  const [first, ...rest] = output.artifacts;
+  if (!first) return output;
+
+  const items = materials.map((material) => {
+    const label = MATERIAL_KIND_LABELS[material.kind] ?? material.kind;
+    const preview = material.text.replace(/\s+/g, ' ').trim().slice(0, 48);
+    return `${material.filename}（${label}）${preview ? `：${preview}…` : ''}`;
+  });
+
+  const blocks: Block[] = [
+    { id: 'material-h', type: 'heading', level: 2, text: '依据的上传材料' },
+    { id: 'material-l', type: 'list', items },
+    {
+      id: 'material-p',
+      type: 'paragraph',
+      text: `本阶段共 ${materials.length} 份人工上传材料作为输入；材料未覆盖的部分由智能体补齐，需人工确认后批准。`,
+    },
+  ];
+
+  return {
+    ...output,
+    summary: `${output.summary}（其中 ${materials.length} 份上传材料作为输入依据）`,
+    artifacts: [{ ...first, blocks: [...blocks, ...first.blocks] }, ...rest],
+    assumptions: [
+      ...(output.assumptions ?? []),
+      {
+        id: 'A-MATERIAL',
+        text: '上传材料之外的内容由智能体按阶段模板补齐',
+        impact: '需人工核对是否与上传材料一致',
+        source: materials.map((material) => material.filename).join('、'),
+      },
+    ],
+  };
+}
+
 export class MockStageAgent implements StageAgent {
   async run(definition: StageDefinition, input: StageInput): Promise<AgentResult> {
     let output: StageOutput;
@@ -855,7 +909,7 @@ export class MockStageAgent implements StageAgent {
     }
 
     return {
-      output: attachReviewResponse(output, input.review),
+      output: attachMaterials(attachReviewResponse(output, input.review), input.materials),
       model: 'mock',
       inputTokens: 0,
       outputTokens: 0,

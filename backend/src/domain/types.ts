@@ -1,5 +1,6 @@
 import type { Block, DiagramDraft, QuestionDraft, TraceLink } from './schemas';
 import type { NegotiationResponse } from './negotiation';
+import type { StageMaterial } from './materials';
 import type { StageKey, StageStatus } from './stages';
 
 /**
@@ -190,6 +191,13 @@ export interface StageInputInference {
   sources: StageInputUpstream[];
 }
 
+/** 阶段材料：用户上传的时序图/草稿，作为本阶段生成的输入依据 */
+export interface StageInputMaterial {
+  filename: string;
+  kind: string;
+  text: string;
+}
+
 export interface StageInput {
   project: StageInputProject;
   upstream: StageInputUpstream[];
@@ -197,6 +205,8 @@ export interface StageInput {
     instruction?: string;
     answers: StageInputAnswer[];
   };
+  /** 用户上传的阶段材料，缺省表示没有上传 */
+  materials?: StageInputMaterial[];
   stage: {
     key: StageKey;
     title: string;
@@ -237,6 +247,8 @@ export interface StageDetail {
   /** 本阶段发起、尚未闭环的需求协商数量（自动作业遇到它必须停下等人） */
   openNegotiations: number;
   openBlockingQuestions: Question[];
+  /** 用户为本阶段上传的材料，运行时作为生成依据 */
+  materials: StageMaterial[];
 }
 
 export interface TraceMatrixRow {

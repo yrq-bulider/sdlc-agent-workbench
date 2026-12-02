@@ -15,6 +15,7 @@ import type { SemanticReviewer } from './agents/reviewerAgent';
 import type { RequirementResponder } from './agents/requirementResponder';
 import type { Arbitrator } from './agents/arbitrator';
 import type { DialogueRepo } from './db/dialogueRepo';
+import type { MaterialRepo } from './db/materialRepo';
 import type { DialogueWindow } from './services/dialogueWindow';
 import type { NegotiationService } from './services/negotiation';
 import type { ArbitrationService } from './services/arbitration';
@@ -37,6 +38,7 @@ export interface AppContext {
   reviews: ReviewRepo;
   changes: ChangeRepo;
   dialogue: DialogueRepo;
+  materials: MaterialRepo;
   dialogueWindow: DialogueWindow;
   agentRunner: AgentRunner;
   modelRouter: ModelRouter;

@@ -1,32 +1,58 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Block, DiagramDraft } from '../types'
 
-/* ---------- 图表（Mermaid 懒加载渲染，失败降级源码） ---------- */
+/* ---------- 图表（进入视口才加载 mermaid，失败降级源码） ---------- */
 
 function DiagramBlock({ diagram }: { diagram: DiagramDraft }) {
   const ref = useRef<HTMLDivElement>(null)
+  const [visible, setVisible] = useState(false)
   const [failed, setFailed] = useState(false)
 
+  // mermaid 及其布局引擎体积很大：不在视口内就不加载
   useEffect(() => {
+    const el = ref.current
+    if (!el || visible) return
+    if (typeof IntersectionObserver === 'undefined') {
+      setVisible(true)
+      return
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisible(true)
+          observer.disconnect()
+        }
+      },
+      { rootMargin: '200px' },
+    )
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [visible])
+
+  useEffect(() => {
+    if (!visible) return
     if (diagram.type !== 'mermaid') {
       setFailed(true)
       return
     }
     let cancelled = false
     const el = ref.current
-    import('mermaid').then((mod) => {
-      const mermaid = mod.default
-      mermaid.initialize({ startOnLoad: false, securityLevel: 'loose', theme: 'default' })
-      return mermaid.render(`mmd-${diagram.key}-${Math.random().toString(36).slice(2)}`, diagram.source)
-    })
+    import('mermaid')
+      .then((mod) => {
+        const mermaid = mod.default
+        mermaid.initialize({ startOnLoad: false, securityLevel: 'loose', theme: 'default' })
+        return mermaid.render(`mmd-${diagram.key}-${Math.random().toString(36).slice(2)}`, diagram.source)
+      })
       .then(({ svg }) => {
         if (!cancelled && el) el.innerHTML = svg
       })
       .catch(() => {
         if (!cancelled) setFailed(true)
       })
-    return () => { cancelled = true }
-  }, [diagram])
+    return () => {
+      cancelled = true
+    }
+  }, [diagram, visible])
 
   return (
     <div className="mermaid-box">
@@ -36,9 +62,13 @@ function DiagramBlock({ diagram }: { diagram: DiagramDraft }) {
           <span style={{ fontWeight: 400, color: 'var(--text-3)' }}> · 依据 {diagram.sourceRefs.join('、')}</span>
         )}
       </div>
-      {failed
-        ? <CodeBlock language={diagram.type} source={diagram.source} />
-        : <div ref={ref} style={{ minHeight: 40 }} />}
+      {failed ? (
+        <CodeBlock language={diagram.type} source={diagram.source} />
+      ) : (
+        <div ref={ref} style={{ minHeight: 40 }}>
+          {!visible && <div className="diagram-placeholder">滚动到此处加载图表…</div>}
+        </div>
+      )}
     </div>
   )
 }

@@ -109,7 +109,7 @@ describe('review dialogue (record mode)', () => {
     });
     expect(list.statusCode).toBe(200);
     expect(list.json().items).toHaveLength(1);
-    expect(list.json().items[0].status).toBe('resolved');
+    expect(list.json().items[0].thread.status).toBe('resolved');
   });
 
   it('does not open a review thread while blocking questions are open', async () => {

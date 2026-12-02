@@ -32,6 +32,7 @@ import type { ImpactAnalyzer } from './impactAnalyzer';
 import type { ArtifactRepo } from '../db/artifactRepo';
 import type { ProjectRepo, StageRepo } from '../db/projectStageRepo';
 import type { DialogueRepo } from '../db/dialogueRepo';
+import type { MaterialRepo } from '../db/materialRepo';
 import type {
   ChangeRepo,
   QuestionRepo,
@@ -60,6 +61,8 @@ export interface OrchestratorDeps {
   impactAnalyzer: ImpactAnalyzer;
   dialogue: DialogueRepo;
   dialogueWindow: DialogueWindow;
+  /** 阶段材料（每阶段上传的时序图/草稿），进入生成上下文 */
+  materials: MaterialRepo;
   semanticReviewer: SemanticReviewer;
   negotiation: NegotiationService;
   /** 干预邮箱（F8）；未装配时手动跑阶段不消费干预 */
@@ -296,6 +299,7 @@ export class Orchestrator {
         ? { changeRequest: { id: changeRequest.id, description: changeRequest.description } }
         : {}),
       ...(inference ? { inference } : {}),
+      materials: this.deps.materials.contextFor(projectId, stageKey),
     });
 
     const run = this.deps.runs.create({
@@ -640,6 +644,7 @@ export class Orchestrator {
         stageKey,
       }).filter((thread) => thread.status === 'open').length,
       openBlockingQuestions: blocking,
+      materials: this.deps.materials.list(projectId, stageKey),
     };
   }
 

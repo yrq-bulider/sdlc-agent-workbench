@@ -189,6 +189,21 @@ export interface StageDetail {
   pendingInferredCount: number;  // >0 时不能批准
   openNegotiations: number;      // 本阶段发起、尚未闭环的协商数
   openBlockingQuestions: Question[];
+  materials: StageMaterial[];     // 本阶段已上传的材料（只带摘要，不带全文）
+}
+
+/** 阶段材料：软件工程每个阶段的"输入"载体 */
+export interface StageMaterial {
+  id: string;
+  projectId: string;
+  stageKey: StageKey;
+  kind: 'diagram' | 'image' | 'document' | 'code' | 'data';
+  filename: string;
+  mimeType: string;
+  size: number;
+  hasText: boolean;   // 图片等无文本材料为 false，仍会作为"已提供的依据"进入上下文
+  excerpt: string;    // 前 200 字，列表展示用
+  createdAt: string;
 }
 ```
 
@@ -483,7 +498,20 @@ export interface AutopilotStep {
 | POST | `/api/threads/:id/arbitrate` | 请求 AI 建议（返回建议，线程仍为 `escalated`） |
 | POST | `/api/threads/:id/arbitration/confirm` | 人工确认/覆写，body `{accept, comment?, verdict?}`；**只有这一步能让线程 `resolved`** |
 
-### 6.8 锚定
+### 6.8 阶段材料（每个阶段的上传入口）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/api/projects/:id/stages/:stage/materials` | 上传，body `{filename, mimeType?, text?, contentBase64?, kind?}`；`text` 与 `contentBase64` **二选一**，单文件上限 4MB |
+| GET | `/api/projects/:id/stages/:stage/materials` | 本阶段材料列表 `{items: StageMaterial[]}` |
+| GET | `/api/projects/:id/materials` | 项目全部材料 |
+| GET | `/api/materials/:id` | 单份材料详情（含 `text` 全文） |
+| GET | `/api/materials/:id/content` | 原始文件：图片直接返二进制，文本返原文，`Content-Disposition: inline` |
+| DELETE | `/api/materials/:id` | 删除材料并清理落盘文件 |
+
+约定：文本类（`.md/.mmd/.puml/.json/.sql` 及代码后缀）由服务端解码为文本进入生成上下文；图片只记元数据，`hasText=false` 但仍作为「已提供的输入依据」告知智能体。材料**不改变阶段状态**，只影响下一轮 `run` 的 `input.materials`，因此运行记录里能查到这次产物用了哪些材料。
+
+### 6.9 锚定
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
@@ -491,7 +519,7 @@ export interface AutopilotStep {
 | PUT | `/api/projects/:id/anchor` | body `{stageKey: StageKey \| null}`；`null` 清除锚点 |
 | POST | `/api/projects/:id/stages/:stage/confirm-inferred` | 确认反推产物 |
 
-### 6.9 自动作业与干预
+### 6.10 自动作业与干预
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
@@ -506,7 +534,7 @@ export interface AutopilotStep {
 | POST | `/api/projects/:id/interventions` | 投递干预：`{kind:'directive', text}` / `{kind:'add_constraint', key, value}` / `{kind:'force_skip', stageKey}` |
 | GET | `/api/projects/:id/interventions?status=` | 干预列表（`pending`/`applied`/`rejected`） |
 
-### 6.10 代码
+### 6.11 代码
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
@@ -514,7 +542,7 @@ export interface AutopilotStep {
 | GET | `/api/projects/:id/code/file?path=` | 单文件全文 |
 | POST | `/api/projects/:id/code/recheck` | 只重跑 `tsc`，返回 `{pass, diagnostics[], issues[]}` |
 
-### 6.11 其他
+### 6.12 其他
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
