@@ -69,7 +69,7 @@ Invoke-RestMethod http://127.0.0.1:3001/api/health
 LLM_MODE=openai
 OPENAI_API_KEY=你的 key
 OPENAI_BASE_URL=https://api.deepseek.com/v1
-OPENAI_MODEL=deepseek-chat
+OPENAI_MODEL=deepseek-flash
 ```
 
 如果 `LLM_MODE=openai` 但没有 API Key，服务会自动降级为 mock，并在日志里提示。
@@ -77,14 +77,17 @@ OPENAI_MODEL=deepseek-chat
 要区分角色模型（推荐，评审与生成不要同模型）：
 
 ```ini
-OPENAI_MODEL=deepseek-chat          # 全局默认
-LLM_MODEL_REVIEW=deepseek-reasoner  # 评审用更强模型
-LLM_MODEL_ARBITRATE=qwen-max        # 仲裁可以换供应商
-LLM_MODEL_COMPRESS=deepseek-chat    # 压缩用便宜的
-#LLM_STAGE_MODEL_DESIGN=deepseek-reasoner   # 只给设计阶段换模型
+OPENAI_MODEL=deepseek-flash            # 全局默认（便宜档）
+LLM_MODEL_GENERATE=deepseek-v4-pro     # 生成：要结构化 + 长输出
+LLM_MODEL_REVIEW=glm-5.3               # 评审：换一家，打破自洽性偏差
+LLM_MODEL_ARBITRATE=deepseek-v4-pro    # 仲裁：最强 + 长上下文
+LLM_MODEL_COMPRESS=deepseek-flash      # 压缩：最便宜
+#LLM_STAGE_MODEL_IMPLEMENTATION=deepseek-v4-pro   # 只给实现阶段换更强模型
+LLM_MAX_TOKENS_ARBITRATE=16000         # 开 thinking 的模型要把预算放大
 ```
 
-配置后可用 `GET /api/models` 核对实际生效的路由与告警。
+配置后可用 `GET /api/models` 核对实际生效的路由与告警。各角色适合什么模型、怎么组合、常见坑，见
+[`docs/architecture/model-selection.md`](../docs/architecture/model-selection.md)。
 
 ## 目录结构
 
