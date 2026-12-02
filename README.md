@@ -11,14 +11,14 @@
 3. **产物是一等公民** —— 文档按块存储、图表存 DSL，支持局部修改、diff、版本、回滚、追溯。
 4. **人始终在环上** —— 批准基线不可变；自动模式下遇到阻塞问题按策略暂停，人工可随时插入干预。
 
-> 前端（二期）独立开发：对接契约见 [`docs/frontend/api-contract.md`](docs/frontend/api-contract.md) —— 含全部接口、TypeScript 类型、状态机、门禁按钮规则与页面结构建议。后端不含任何前端代码，纯 REST + JSON。
+> 前端工作台已实现（React + Vite + TypeScript）：六阶段看板、块级产物渲染、协作侧栏（对话/协商/仲裁/追溯/代码）、Autopilot 控制条与干预邮箱。启动方式见「快速启动」。对接契约见 [`docs/frontend/api-contract.md`](docs/frontend/api-contract.md)，测试用例见 [`docs/frontend/test-cases.md`](docs/frontend/test-cases.md)。
 
 ## 当前状态
 
 | 模块 | 状态 |
 |---|---|
 | 后端 MVP：六阶段流程、门禁、块模型、版本、追溯、变更、导出 JSON/Markdown | 已实现 |
-| 前端工作台 | 二期 |
+| 前端工作台（项目列表 / 创建含切入点 / 工作台三栏） | 已实现 |
 | 多智能体对话（评审回环 / 协商 / 仲裁） | 已实现 |
 | 多模型路由（按角色选模型，评审≠生成） | 已实现 |
 | 阶段锚定 + 双向补齐（反推产物须人工确认） | 已实现 |
@@ -37,10 +37,17 @@
 │   │   ├── agents/          Agent 实现（mock / LLM）、prompt 拼装
 │   │   ├── services/        编排器、上下文构建、评审、影响分析、代码落盘校验、Markdown
 │   │   └── routes/          REST API
-│   └── tests/               API 全流程测试（mock 模式，共 78 项）
+│   └── tests/               API 全流程测试（mock 模式，共 81 项）
+├── frontend/                前端工作台（React 19 + Vite + TypeScript）
+│   ├── src/
+│   │   ├── pages/           项目列表、新建项目、工作台
+│   │   ├── components/      阶段看板/详情、块渲染器、协作侧栏、Autopilot、干预邮箱
+│   │   ├── api.ts           接口封装（统一错误信封 → ApiRequestError）
+│   │   └── types.ts         与对接契约一致的领域类型
+│   └── vite.config.ts       dev server + /api 代理到 :3001
 ├── docs/                    需求分析说明书（docx/pdf）、图表与生成脚本
 │   ├── architecture/        架构与数据模型设计文档
-│   └── frontend/            前端对接契约（接口、类型、状态机、页面结构）
+│   └── frontend/            前端对接契约、测试用例与验收记录
 ├── 软件工程智能体方案.md      完整实施方案
 └── 给老师的回复.md            对外沟通话术
 ```
@@ -62,6 +69,19 @@ npm run typecheck   # 类型检查
 npm test            # API 全流程测试
 ```
 
+## 快速启动（前端）
+
+后端保持运行，另开一个终端：
+
+```bash
+cd frontend
+npm install
+npm run dev         # http://127.0.0.1:5173
+```
+
+`vite.config.ts` 已把 `/api` 代理到 `http://127.0.0.1:3001`；后端为 mock 模式时页面顶部会显示「演示模式」横幅。
+生产构建 `npm run build`，产物在 `frontend/dist`（可用 `npx serve dist` 或任意静态服务器托管，需自行反代 `/api`）。
+
 ## 分支与提交规范
 
 - 分支：`main` + `feature/*`，一个功能点一个分支，验证通过后合并。
@@ -81,7 +101,8 @@ F6  多模型路由                             已完成
 F7  阶段锚定 + 双向补齐                     已完成
 F8  Autopilot 作业层 + 干预邮箱             已完成
 F9  编码 Agent + 代码落盘 + 类型校验         已完成
-F10 测试补齐、文档同步                       进行中
+F10 测试补齐、文档同步                       已完成
+F11 前端工作台（看板/块渲染/协作侧栏/Autopilot） 已完成
 ```
 
 ## 许可
