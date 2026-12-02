@@ -19,6 +19,8 @@ import type { DialogueWindow } from './services/dialogueWindow';
 import type { NegotiationService } from './services/negotiation';
 import type { ArbitrationService } from './services/arbitration';
 import type { AnchoringService } from './services/anchoring';
+import type { AutopilotService } from './services/autopilot';
+import type { AutopilotRepo, InterventionRepo } from './db/autopilotRepo';
 import type { Orchestrator } from './services/orchestrator';
 import type { ImpactAnalyzer } from './services/impactAnalyzer';
 
@@ -44,5 +46,8 @@ export interface AppContext {
   arbitration: ArbitrationService;
   negotiation: NegotiationService;
   anchoring: AnchoringService;
+  jobs: AutopilotRepo;
+  interventions: InterventionRepo;
+  autopilot: AutopilotService;
   orchestrator: Orchestrator;
 }

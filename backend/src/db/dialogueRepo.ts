@@ -168,7 +168,12 @@ export class DialogueRepo {
   /** 按类型/状态/被请求方过滤，供门禁与协商列表使用 */
   findThreads(
     projectId: string,
-    filter: { type?: ThreadType; status?: ThreadStatus; targetStage?: StageKey } = {},
+    filter: {
+      type?: ThreadType;
+      status?: ThreadStatus;
+      targetStage?: StageKey;
+      stageKey?: StageKey;
+    } = {},
   ): DialogueThread[] {
     const conditions = ['project_id = ?'];
     const params: string[] = [projectId];
@@ -183,6 +188,10 @@ export class DialogueRepo {
     if (filter.targetStage) {
       conditions.push('target_stage = ?');
       params.push(filter.targetStage);
+    }
+    if (filter.stageKey) {
+      conditions.push('stage_key = ?');
+      params.push(filter.stageKey);
     }
     const rows = this.db.raw
       .prepare(

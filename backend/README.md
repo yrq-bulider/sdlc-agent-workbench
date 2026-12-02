@@ -24,6 +24,9 @@
 - 阶段锚定：创建项目时指定 `anchorStage`（切入点），或在运行中 `PUT /api/projects/:id/anchor` 改锚点；锚点上游由锚点产物**反推**补齐，下游顺序补齐；
 - 补齐计划：`GET /api/projects/:id/plan` 用纯函数算出每阶段该 `reuse` / `infer` / `run` 还是 `blocked`，并给出 `next`、待确认清单与阻塞项（Autopilot 的唯一输入）；
 - 反推门禁：反推产物带 `inferred` 标记，未人工确认（`confirm-inferred`）不能批准该阶段，重新生成会作废上次确认；
+- Autopilot 作业层：按补齐计划建作业，自动跑阶段 + 自动批准；遇反推待确认、协商未闭环、评审遗留问题时停在 `blocked` 等人，`step` 可单步推进，`run` 可后台跑完；
+- 干预邮箱：`directive`（注入下一次生成）`add_constraint`（写入项目约束）`force_skip`（跳过阶段），只在阶段边界生效，不打断进行中的模型调用；
+- 断点续跑：每步落库，`GET /api/autopilot/recoverable` + `POST /api/autopilot/recover` 可在进程重启后捡回未完成作业；
 - 对话只读回放接口（线程列表、线程详情、窗口与全量消息）；
 - JSON / Markdown 导出。
 
@@ -132,6 +135,7 @@ backend/
   tests/arbitration.test.ts # 仲裁：建议不生效、契约违规、人工覆写、触发归类
   tests/modelRouter.test.ts # 模型路由：角色优先级、旧变量兼容、阶段覆盖、缺 Key、压缩降级
   tests/anchoring.test.ts   # 阶段锚定：补齐计划、反推产物确认门禁、锚点冲突
+  tests/autopilot.test.ts   # 自动作业：计划转步骤、遇阻分流、人工闭环后续跑、干预邮箱
 ```
 
 ## 核心流程
@@ -228,6 +232,17 @@ backend/
 | GET | `/api/projects/:id/plan` | 补齐计划：每阶段的 `action`（`reuse`/`infer`/`run`/`blocked`）、`next`、待确认清单、阻塞项 |
 | PUT | `/api/projects/:id/anchor` | 设置或清除锚点（切入点），body `{stageKey: "design" \| null}`；下游已批准时返回 `ANCHOR_CONFLICT` |
 | POST | `/api/projects/:id/stages/:stage/confirm-inferred` | 人工确认该阶段的反推产物（未确认不能批准该阶段） |
+| POST | `/api/projects/:id/autopilot` | 建自动作业，body `{onBlocking, autoApprove, reviewMode, targetStage}`；返回作业 + 步骤清单 |
+| GET | `/api/projects/:id/autopilot` | 项目的作业列表 |
+| GET | `/api/autopilot/:jobId` | 作业详情：步骤状态统计、当前停在哪一步、待处理干预数 |
+| POST | `/api/autopilot/:jobId/run` | 后台执行（202），进度靠详情轮询 |
+| POST | `/api/autopilot/:jobId/step` | 同步执行一步，返回 `outcome`（advance/wait_human/skip/fail/finished） |
+| POST | `/api/autopilot/:jobId/pause` · `resume` · `cancel` · `retry` | 人工拨动作业状态机 |
+| GET | `/api/autopilot/recoverable` | 未跑完的作业（进程重启后） |
+| POST | `/api/autopilot/recover` | 一键续跑全部未完成作业 |
+| POST | `/api/projects/:id/interventions` | 投递干预，body `{kind, ...}`：`directive`/`add_constraint`/`force_skip` |
+| GET | `/api/projects/:id/interventions` | 干预列表，可按 `status` 过滤 |
+| POST | `/api/interventions/:interventionId/reject` | 撤回尚未被消费的干预 |
 | GET | `/api/runs/:id` | 单次运行记录（输入/输出/耗时） |
 
 ### 常见 409 错误码
@@ -251,6 +266,10 @@ backend/
 | `INFERRED_NEEDS_CONFIRM` | 本阶段产物是反推得到的，必须人工确认后才能批准 |
 | `ANCHOR_CONFLICT` | 锚点下游已有批准阶段，改锚点会让其失去依据 |
 | `NO_INFERRED_ARTIFACTS` | 本阶段没有反推产物，无需确认 |
+| `JOB_ALREADY_ACTIVE` | 该项目已有进行中的自动作业 |
+| `JOB_ALREADY_RUNNING` | 作业正在被另一条循环执行 |
+| `JOB_FINISHED` | 作业已结束，不能再暂停/继续/取消 |
+| `NOTHING_TO_DO` | 补齐计划里没有需要执行的阶段 |
 
 ## 用 PowerShell 跑一遍
 

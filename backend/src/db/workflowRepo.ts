@@ -539,6 +539,26 @@ export class ChangeRepo {
     return row ? mapChange(row) : null;
   }
 
+  /**
+   * 同源同类变更的最近一条（含已结案）。
+   * 自动作业会反复重跑同一阶段，只按 open 去重的话，
+   * 一处已经拍过板的缺口每次重跑都会重新开一条协商，作业永远走不到批准。
+   */
+  findLatestByOrigin(
+    projectId: string,
+    originStage: StageKey,
+    description: string,
+  ): ChangeRequest | null {
+    const row = this.db.raw
+      .prepare(
+        `SELECT * FROM change_requests
+         WHERE project_id = ? AND origin_stage = ? AND description = ?
+         ORDER BY created_at DESC LIMIT 1`,
+      )
+      .get(projectId, originStage, description) as unknown as ChangeRow | undefined;
+    return row ? mapChange(row) : null;
+  }
+
   updateImpact(id: string, impact: ImpactResult): ChangeRequest | null {
     this.db.raw
       .prepare(

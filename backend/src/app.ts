@@ -31,6 +31,8 @@ import { ImpactAnalyzer } from './services/impactAnalyzer';
 import { NegotiationService } from './services/negotiation';
 import { ArbitrationService } from './services/arbitration';
 import { AnchoringService } from './services/anchoring';
+import { AutopilotService } from './services/autopilot';
+import { AutopilotRepo, InterventionRepo } from './db/autopilotRepo';
 import { Orchestrator } from './services/orchestrator';
 import type { AppContext } from './context';
 import { AppError } from './lib/errors';
@@ -46,6 +48,8 @@ import { negotiationRoutes } from './routes/negotiations';
 import { arbitrationRoutes } from './routes/arbitration';
 import { modelRoutes } from './routes/models';
 import { anchoringRoutes } from './routes/anchoring';
+import { autopilotRoutes } from './routes/autopilot';
+import { interventionRoutes } from './routes/interventions';
 
 export interface BuildAppOptions {
   dbPath?: string;
@@ -120,6 +124,8 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
     : new MockArbitrator();
   const arbitration = new ArbitrationService({ dialogue, arbitrator });
   const anchoring = new AnchoringService({ projects, stages, artifacts });
+  const jobs = new AutopilotRepo(db);
+  const interventions = new InterventionRepo(db);
 
   const ctx: AppContext = {
     config,
@@ -143,6 +149,9 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
     arbitration,
     negotiation,
     anchoring,
+    jobs,
+    interventions,
+    autopilot: undefined as unknown as AutopilotService,
     orchestrator: undefined as unknown as Orchestrator,
   };
 
@@ -162,7 +171,18 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
     dialogueWindow,
     semanticReviewer,
     negotiation,
+    interventions,
     reviewMaxRounds: config.reviewMaxRounds,
+  });
+
+  ctx.autopilot = new AutopilotService({
+    projects,
+    stages,
+    questions,
+    jobs,
+    interventions,
+    anchoring,
+    orchestrator: ctx.orchestrator,
   });
 
   const app = Fastify({
@@ -255,6 +275,8 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
   await arbitrationRoutes(app, ctx);
   await modelRoutes(app, ctx);
   await anchoringRoutes(app, ctx);
+  await autopilotRoutes(app, ctx);
+  await interventionRoutes(app, ctx);
 
   app.addHook('onClose', async () => {
     db.close();
