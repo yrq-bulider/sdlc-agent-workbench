@@ -126,7 +126,8 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
 
   const apiKey = process.env.OPENAI_API_KEY ?? '';
   const baseURL = process.env.OPENAI_BASE_URL ?? 'https://api.deepseek.com/v1';
-  const defaultModel = process.env.OPENAI_MODEL ?? 'deepseek-chat';
+  // deepseek-chat / deepseek-reasoner 已于 2026-07-24 下线，默认值用现役的 deepseek-flash
+  const defaultModel = process.env.OPENAI_MODEL ?? 'deepseek-flash';
   const defaultTemperature = num(process.env.LLM_TEMPERATURE, ROLE_DEFAULTS.generate.temperature);
   const defaultMaxTokens = int(process.env.LLM_MAX_TOKENS, ROLE_DEFAULTS.generate.maxTokens);
 
