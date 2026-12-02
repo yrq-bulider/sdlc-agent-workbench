@@ -346,6 +346,19 @@ describe('autopilot 作业（F8，API）', () => {
     expect(code.files.map((file) => file.path)).toContain('src/index.ts');
     expect(code.summary.fileCount).toBeGreaterThan(0);
 
+    // 导出也要认得 file 块：Markdown 里是「路径 + 代码块」，JSON 里是 codebase 产物
+    const markdown = (await get(`/api/projects/${id}/export/markdown`)).body;
+    expect(markdown).toContain('`src/index.ts`');
+    expect(markdown).toContain('```typescript');
+    expect(markdown).not.toContain('```undefined');
+
+    const bundle = (await get(`/api/projects/${id}/export`)).json() as {
+      stages: Array<{ key: string; artifacts: Array<{ type: string; markdown: string }> }>;
+    };
+    const codeStage = bundle.stages.find((stage) => stage.key === 'implementation');
+    expect(codeStage?.artifacts.some((artifact) => artifact.type === 'codebase')).toBe(true);
+    expect(codeStage?.artifacts[0]?.markdown).toContain('src/index.ts');
+
     const again = await post(`/api/projects/${id}/autopilot`, {});
     expect(again.statusCode).toBe(409);
     expect(again.json().error.code).toBe('NOTHING_TO_DO');
