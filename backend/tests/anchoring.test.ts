@@ -77,12 +77,13 @@ describe('stage anchoring plan (F7, 纯函数)', () => {
     expect(plan.next).toBe('initiation');
     // scratch 模式下每个阶段都可顺序运行，计划里不存在阻塞
     expect(plan.counts.blocked).toBe(0);
-    expect(plan.counts.run).toBe(5);
+    expect(plan.counts.run).toBe(6);
     expect(plannedRunnable(plan)).toEqual([
       'initiation',
       'requirements',
       'design',
       'test',
+      'implementation',
       'deployment',
     ]);
   });
@@ -119,6 +120,7 @@ describe('stage anchoring plan (F7, 纯函数)', () => {
         stageFixture('requirements', 'not_started'),
         stageFixture('design', 'not_started'),
         stageFixture('test', 'not_started'),
+        stageFixture('implementation', 'not_started'),
         stageFixture('deployment', 'not_started'),
       ],
       artifacts: [artifactFixture('initiation', 'feasibility')],
@@ -138,6 +140,7 @@ describe('stage anchoring plan (F7, 纯函数)', () => {
         stageFixture('requirements', 'awaiting_approval'),
         stageFixture('design', 'not_started'),
         stageFixture('test', 'not_started'),
+        stageFixture('implementation', 'not_started'),
         stageFixture('deployment', 'not_started'),
       ],
       artifacts: [artifactFixture('requirements', 'srs', { inferred: true })],
@@ -154,6 +157,7 @@ describe('stage anchoring plan (F7, 纯函数)', () => {
         stageFixture('requirements', 'awaiting_approval'),
         stageFixture('design', 'not_started'),
         stageFixture('test', 'not_started'),
+        stageFixture('implementation', 'not_started'),
         stageFixture('deployment', 'not_started'),
       ],
       artifacts: [artifactFixture('requirements', 'srs', { inferred: true, confirmed: true })],

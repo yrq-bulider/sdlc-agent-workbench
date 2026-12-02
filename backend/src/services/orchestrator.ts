@@ -41,6 +41,8 @@ import type {
 } from '../db/workflowRepo';
 import type { Database } from '../db/database';
 import type { InterventionRepo } from '../db/autopilotRepo';
+import type { CodegenService } from './codegen';
+import { CODE_ARTIFACT_TYPE } from '../domain/codebase';
 import type { DialogueWindow } from './dialogueWindow';
 import { conflict, notFound } from '../lib/errors';
 
@@ -62,6 +64,8 @@ export interface OrchestratorDeps {
   negotiation: NegotiationService;
   /** 干预邮箱（F8）；未装配时手动跑阶段不消费干预 */
   interventions?: InterventionRepo;
+  /** 代码落盘与类型检查（F9）；未装配时编码阶段只产出块不落盘 */
+  codegen?: CodegenService;
   /** full 模式下的默认返修轮次上限（ADR B3：2 轮） */
   reviewMaxRounds: number;
 }
@@ -186,6 +190,34 @@ export class Orchestrator {
     return { instruction: texts.length > 0 ? texts.join('\n') : null, applied };
   }
 
+  /**
+   * 编码阶段的落盘 + 类型检查（F9 / L2）。
+   *
+   * 编译错误直接变成 high 评审问题，于是"自动修复"就是评审回环的返修轮次 ——
+   * 不需要第二套重试逻辑，门禁也自然生效（有 high 问题不能批准）。
+   */
+  private async checkCodebase(
+    definition: { artifactTypes: string[] },
+    projectId: string,
+    output: StageOutput,
+  ): Promise<ReviewIssueInput[]> {
+    if (!this.deps.codegen) return [];
+    if (!definition.artifactTypes.includes(CODE_ARTIFACT_TYPE)) return [];
+    try {
+      const result = await this.deps.codegen.check(projectId, output);
+      return result.issues;
+    } catch (error) {
+      return [
+        {
+          severity: 'high',
+          location: 'codebase',
+          message: `代码落盘/校验失败：${error instanceof Error ? error.message : String(error)}`,
+          suggestion: '检查导出目录权限与生成的路径是否合法',
+        },
+      ];
+    }
+  }
+
   async runStage(
     projectId: string,
     stageKey: string,
@@ -292,7 +324,10 @@ export class Orchestrator {
 
     try {
       const result = await this.deps.agentRunner.run(definition, input);
-      const reviewIssues = reviewStageOutput(stageKey, result.output, input.upstream);
+      const reviewIssues = [
+        ...reviewStageOutput(stageKey, result.output, input.upstream),
+        ...(await this.checkCodebase(definition, projectId, result.output)),
+      ];
 
       this.deps.runs.finish(run.id, {
         output: result.output,
@@ -360,7 +395,10 @@ export class Orchestrator {
                     model: revision.model,
                   });
 
-                  const issues = reviewStageOutput(stageKey, revision.output, input.upstream);
+                  const issues = [
+                    ...reviewStageOutput(stageKey, revision.output, input.upstream),
+                    ...(await this.checkCodebase(definition, projectId, revision.output)),
+                  ];
                   persistRound(revision.output, issues, revisionRun.id);
 
                   return {

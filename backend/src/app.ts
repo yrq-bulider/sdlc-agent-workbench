@@ -33,6 +33,7 @@ import { ArbitrationService } from './services/arbitration';
 import { AnchoringService } from './services/anchoring';
 import { AutopilotService } from './services/autopilot';
 import { AutopilotRepo, InterventionRepo } from './db/autopilotRepo';
+import { CodegenService } from './services/codegen';
 import { Orchestrator } from './services/orchestrator';
 import type { AppContext } from './context';
 import { AppError } from './lib/errors';
@@ -50,11 +51,14 @@ import { modelRoutes } from './routes/models';
 import { anchoringRoutes } from './routes/anchoring';
 import { autopilotRoutes } from './routes/autopilot';
 import { interventionRoutes } from './routes/interventions';
+import { codegenRoutes } from './routes/codegen';
 
 export interface BuildAppOptions {
   dbPath?: string;
   llmMode?: LlmMode;
   logger?: boolean | Record<string, unknown>;
+  /** 代码落盘根目录；测试传临时目录，避免污染仓库 */
+  codegenRoot?: string;
 }
 
 export interface BuiltApp {
@@ -126,6 +130,9 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
   const anchoring = new AnchoringService({ projects, stages, artifacts });
   const jobs = new AutopilotRepo(db);
   const interventions = new InterventionRepo(db);
+  const codegen = new CodegenService(
+    options.codegenRoot ? { rootDir: options.codegenRoot } : {},
+  );
 
   const ctx: AppContext = {
     config,
@@ -151,6 +158,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
     anchoring,
     jobs,
     interventions,
+    codegen,
     autopilot: undefined as unknown as AutopilotService,
     orchestrator: undefined as unknown as Orchestrator,
   };
@@ -172,6 +180,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
     semanticReviewer,
     negotiation,
     interventions,
+    codegen,
     reviewMaxRounds: config.reviewMaxRounds,
   });
 
@@ -277,6 +286,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
   await anchoringRoutes(app, ctx);
   await autopilotRoutes(app, ctx);
   await interventionRoutes(app, ctx);
+  await codegenRoutes(app, ctx);
 
   app.addHook('onClose', async () => {
     db.close();

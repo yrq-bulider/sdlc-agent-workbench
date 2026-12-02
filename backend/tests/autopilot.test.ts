@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { buildApp, type BuiltApp } from '../src/app';
 import { decideStepOutcome, planToSteps, summarizeSteps } from '../src/domain/autopilot';
 import { buildCompletionPlan } from '../src/domain/anchoring';
@@ -91,6 +94,7 @@ describe('autopilot 计划与决策（F8，纯函数）', () => {
         stageFixture('requirements', 'not_started'),
         stageFixture('design', 'not_started'),
         stageFixture('test', 'not_started'),
+        stageFixture('implementation', 'not_started'),
         stageFixture('deployment', 'not_started'),
       ],
       artifacts: [],
@@ -102,6 +106,7 @@ describe('autopilot 计划与决策（F8，纯函数）', () => {
       'requirements',
       'design',
       'test',
+      'implementation',
       'deployment',
     ]);
     expect(prepared.steps[0]?.action).toBe('infer');
@@ -208,13 +213,22 @@ describe('autopilot 计划与决策（F8，纯函数）', () => {
 
 describe('autopilot 作业（F8，API）', () => {
   let built: BuiltApp;
+  let codegenRoot: string;
 
   beforeEach(async () => {
-    built = await buildApp({ dbPath: ':memory:', llmMode: 'mock', logger: false });
+    // 编码阶段会真的落盘 + 跑 tsc，用临时目录避免污染仓库
+    codegenRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'sdlc-codegen-'));
+    built = await buildApp({
+      dbPath: ':memory:',
+      llmMode: 'mock',
+      logger: false,
+      codegenRoot,
+    });
   });
 
   afterEach(async () => {
     await built.app.close();
+    fs.rmSync(codegenRoot, { recursive: true, force: true });
   });
 
   const post = (url: string, payload: object = {}) =>
@@ -257,7 +271,7 @@ describe('autopilot 作业（F8，API）', () => {
     expect(body.job.status).toBe('queued');
     expect(body.job.onBlocking).toBe('pause');
     expect(body.job.autoApprove).toBe(true);
-    expect(body.steps).toHaveLength(5);
+    expect(body.steps).toHaveLength(6);
     expect(body.steps[0]).toMatchObject({ stageKey: 'initiation', status: 'pending', seq: 1 });
 
     const again = await post(`/api/projects/${id}/autopilot`, {});
@@ -315,12 +329,22 @@ describe('autopilot 作业（F8，API）', () => {
 
     expect((done.job as { error: string | null }).error).toBeNull();
     expect((done.job as { status: string }).status).toBe('done');
-    expect((done.counts as Record<string, number>).done).toBe(5);
+    expect((done.counts as Record<string, number>).done).toBe(6);
 
     const project = (await get(`/api/projects/${id}`)).json() as {
       stages: Array<{ key: string; status: string }>;
     };
     expect(project.stages.every((stage) => stage.status === 'approved')).toBe(true);
+
+    // 编码阶段真的落盘了：文件树能读回，且通过了类型检查
+    const code = (await get(`/api/projects/${id}/code`)).json() as {
+      generated: boolean;
+      files: Array<{ path: string }>;
+      summary: { fileCount: number };
+    };
+    expect(code.generated).toBe(true);
+    expect(code.files.map((file) => file.path)).toContain('src/index.ts');
+    expect(code.summary.fileCount).toBeGreaterThan(0);
 
     const again = await post(`/api/projects/${id}/autopilot`, {});
     expect(again.statusCode).toBe(409);

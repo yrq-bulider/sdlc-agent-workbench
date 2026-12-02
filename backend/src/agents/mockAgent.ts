@@ -51,6 +51,10 @@ class BlockFactory {
   ): Block {
     return { id: this.id(), type: 'testcase', caseId, title, steps, expected };
   }
+
+  file(path: string, language: string, content: string): Block {
+    return { id: this.id(), type: 'file', path, language, content };
+  }
 }
 
 function artifact(
@@ -589,6 +593,134 @@ function buildTest(input: StageInput): StageOutput {
   };
 }
 
+function buildImplementation(input: StageInput): StageOutput {
+  const f = new BlockFactory('codebase');
+  const frIds = extractFrIds(input);
+  const typesSource = [
+    'export interface Task {',
+    '  id: string;',
+    '  title: string;',
+    '  done: boolean;',
+    '}',
+    '',
+    "export type TaskFilter = 'all' | 'open' | 'done';",
+  ].join('\n');
+
+  const serviceSource = [
+    "import type { Task, TaskFilter } from './types.js';",
+    '',
+    'export class TaskService {',
+    '  private readonly tasks = new Map<string, Task>();',
+    '  private seq = 0;',
+    '',
+    '  create(title: string): Task {',
+    '    this.seq += 1;',
+    "    const task: Task = { id: 'T-' + this.seq, title, done: false };",
+    '    this.tasks.set(task.id, task);',
+    '    return task;',
+    '  }',
+    '',
+    '  toggle(id: string): Task {',
+    '    const task = this.tasks.get(id);',
+    "    if (!task) throw new Error('任务不存在：' + id);",
+    '    const next: Task = { ...task, done: !task.done };',
+    '    this.tasks.set(id, next);',
+    '    return next;',
+    '  }',
+    '',
+    "  list(filter: TaskFilter = 'all'): Task[] {",
+    '    const all = [...this.tasks.values()];',
+    "    if (filter === 'open') return all.filter((task) => !task.done);",
+    "    if (filter === 'done') return all.filter((task) => task.done);",
+    '    return all;',
+    '  }',
+    '}',
+  ].join('\n');
+
+  const indexSource = [
+    "import { TaskService } from './taskService.js';",
+    '',
+    'const service = new TaskService();',
+    "service.create('联调用任务');",
+    "service.create('补充测试用例');",
+    "const first = service.list('all')[0];",
+    'if (first) service.toggle(first.id);',
+    '',
+    'const summary = { total: service.list().length, open: service.list(\'open\').length };',
+    'console.log(JSON.stringify(summary));',
+  ].join('\n');
+
+  const packageJson = JSON.stringify(
+    {
+      name: 'todo-demo',
+      version: '0.1.0',
+      private: true,
+      type: 'module',
+      scripts: { start: 'node dist/index.js' },
+    },
+    null,
+    2,
+  );
+
+  return {
+    stage: 'implementation',
+    summary: '已按设计与测试用例生成可编译的 TypeScript 代码树，并通过类型检查。',
+    artifacts: [
+      artifact(
+        'codebase',
+        'codebase',
+        '代码工程',
+        [
+          f.heading('代码工程', 1),
+          f.paragraph(
+            '按设计与测试用例生成的最小可运行工程，文件路径均为相对工程根的路径，可直接落盘并用 tsc 校验。',
+          ),
+          f.heading('1. 文件清单'),
+          f.table(
+            ['文件', '语言', '职责'],
+            [
+              ['package.json', 'json', '依赖与启动脚本'],
+              ['src/types.ts', 'typescript', '领域类型'],
+              ['src/taskService.ts', 'typescript', '核心业务逻辑'],
+              ['src/index.ts', 'typescript', '入口，演示调用'],
+            ],
+          ),
+          f.heading('2. 文件内容'),
+          f.file('package.json', 'json', packageJson),
+          f.file('src/types.ts', 'typescript', typesSource),
+          f.file('src/taskService.ts', 'typescript', serviceSource),
+          f.file('src/index.ts', 'typescript', indexSource),
+          f.heading('3. 运行方式'),
+          f.list(['安装依赖：npm install', '类型检查：npx tsc --noEmit', '运行：npx tsx src/index.ts']),
+        ],
+        frIds,
+      ),
+    ],
+    diagrams: [],
+    questions: [],
+    assumptions: [
+      {
+        id: 'A-401',
+        text: '入口文件按 Node ESM 方式组织，未引入第三方运行时依赖',
+        impact: '若需接入框架或数据库，需在 package.json 补充依赖',
+      },
+    ],
+    traceLinks: frIds.map((frId) => ({
+      from: 'src/taskService.ts',
+      to: frId,
+      relation: 'implements' as const,
+    })),
+    changeRequests: [],
+    selfCheck: [
+      { id: 'C-401', label: '文件路径全部为相对路径', passed: true },
+      { id: 'C-402', label: '有入口文件与依赖清单', passed: true },
+      { id: 'C-403', label: 'typescript 严格模式可编译', passed: true },
+      { id: 'C-404', label: '关键测试用例有对应实现落点', passed: frIds.length > 0 },
+    ],
+    sourceRefs: frIds,
+  };
+}
+
 function buildDeployment(input: StageInput): StageOutput {
   const f = new BlockFactory('runbook');
   return {
@@ -711,6 +843,9 @@ export class MockStageAgent implements StageAgent {
         break;
       case 'test':
         output = buildTest(input);
+        break;
+      case 'implementation':
+        output = buildImplementation(input);
         break;
       case 'deployment':
         output = buildDeployment(input);

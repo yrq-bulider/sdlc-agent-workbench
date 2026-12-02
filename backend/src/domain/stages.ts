@@ -3,6 +3,7 @@ export const STAGE_KEYS = [
   'requirements',
   'design',
   'test',
+  'implementation',
   'deployment',
 ] as const;
 
@@ -91,10 +92,26 @@ export const STAGE_DEFINITIONS: StageDefinition[] = [
     ],
   },
   {
+    key: 'implementation',
+    title: '编码实现',
+    order: 4,
+    requiredUpstream: ['design', 'test'],
+    agent: 'implementation',
+    artifactTypes: ['codebase'],
+    description: '按设计与测试用例生成可编译的代码文件树，并通过类型检查。',
+    requiredSlots: ['工程结构', '核心模块实现', '入口与运行方式'],
+    qualityChecks: [
+      '文件路径全部为相对路径',
+      '有入口文件与依赖清单',
+      'typescript 严格模式可编译',
+      '关键测试用例有对应实现落点',
+    ],
+  },
+  {
     key: 'deployment',
     title: '部署与维护',
-    order: 4,
-    requiredUpstream: ['test'],
+    order: 5,
+    requiredUpstream: ['implementation'],
     agent: 'deployment',
     artifactTypes: ['runbook'],
     description: '形成部署、监控、回滚和变更维护方案。',

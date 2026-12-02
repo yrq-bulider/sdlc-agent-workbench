@@ -66,6 +66,18 @@ export const CodeBlockSchema = z.object({
   source: z.string(),
 });
 
+/**
+ * 代码文件块（F9）：一个块 = 一个文件，路径相对工程根。
+ * 用相对路径而不是绝对路径，是为了落盘时能做路径校验（禁止 .. 与盘符）。
+ */
+export const FileBlockSchema = z.object({
+  ...blockBase,
+  type: z.literal('file'),
+  path: z.string().min(1).max(300),
+  language: z.string().min(1),
+  content: z.string(),
+});
+
 export const BlockSchema = z.discriminatedUnion('type', [
   HeadingBlockSchema,
   ParagraphBlockSchema,
@@ -75,6 +87,7 @@ export const BlockSchema = z.discriminatedUnion('type', [
   RequirementBlockSchema,
   TestCaseBlockSchema,
   CodeBlockSchema,
+  FileBlockSchema,
 ]);
 
 export const ArtifactDraftSchema = z.object({
@@ -217,6 +230,7 @@ export const CreateChangeRequestSchema = z.object({
 });
 
 export type Block = z.infer<typeof BlockSchema>;
+export type FileBlock = z.infer<typeof FileBlockSchema>;
 export type ArtifactDraft = z.infer<typeof ArtifactDraftSchema>;
 export type DiagramDraft = z.infer<typeof DiagramDraftSchema>;
 export type QuestionDraft = z.infer<typeof QuestionDraftSchema>;

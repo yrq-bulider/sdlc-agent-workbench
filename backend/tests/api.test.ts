@@ -50,7 +50,7 @@ async function approveStage(projectId: string, stage: string) {
 }
 
 describe('health and project lifecycle', () => {
-  it('returns health and creates five stages', async () => {
+  it('returns health and creates six stages', async () => {
     const health = await built.app.inject({ method: 'GET', url: '/api/health' });
     expect(health.statusCode).toBe(200);
     expect(health.json().status).toBe('ok');
@@ -58,12 +58,13 @@ describe('health and project lifecycle', () => {
 
     const detail = await createProject();
     expect(detail.project.name).toBe(projectPayload.name);
-    expect(detail.stages).toHaveLength(5);
+    expect(detail.stages).toHaveLength(6);
     expect(detail.stages.map((stage: { key: string }) => stage.key)).toEqual([
       'initiation',
       'requirements',
       'design',
       'test',
+      'implementation',
       'deployment',
     ]);
     expect(detail.progress.percent).toBe(0);

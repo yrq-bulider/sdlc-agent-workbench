@@ -5,7 +5,7 @@
 当前已实现：
 
 - 项目 / 阶段 / 产物 / 版本 / 问题 / 追溯边 / 运行记录 / 评审 / 变更请求的数据模型；
-- 五个阶段：立项与可行性、需求分析、概要/详细设计、测试、部署与维护；
+- 六个阶段：立项与可行性、需求分析、概要/详细设计、测试、编码实现、部署与维护；
 - 阶段门禁：上游未批准不能跑下游；有阻塞问题不能批准；
 - 每个 Agent 的输入快照（项目简报 + 已批准上游产物 + 本轮问答/指令）；
 - Mock / OpenAI 兼容两种 Agent 模式，没有 API Key 也能完整跑通；
@@ -27,8 +27,10 @@
 - Autopilot 作业层：按补齐计划建作业，自动跑阶段 + 自动批准；遇反推待确认、协商未闭环、评审遗留问题时停在 `blocked` 等人，`step` 可单步推进，`run` 可后台跑完；
 - 干预邮箱：`directive`（注入下一次生成）`add_constraint`（写入项目约束）`force_skip`（跳过阶段），只在阶段边界生效，不打断进行中的模型调用；
 - 断点续跑：每步落库，`GET /api/autopilot/recoverable` + `POST /api/autopilot/recover` 可在进程重启后捡回未完成作业；
+- 编码阶段（L2）：六阶段流程新增 `implementation`，产物用 `file` 块表达，落盘到 `<codegenRoot>/<projectId>/code/`，用固定的严格 `tsconfig` 跑 `tsc --noEmit`；诊断翻译成 `high` 评审问题后直接进返修回环，所以"自动修复"不是第二套重试逻辑；
+- 代码接口：`GET /api/projects/:id/code`（文件树）、`GET .../code/file?path=`（单文件）、`POST .../code/recheck`（只重跑 `tsc`）；
 - 对话只读回放接口（线程列表、线程详情、窗口与全量消息）；
-- JSON / Markdown 导出。
+- JSON / Markdown 导出（`file` 块导出为「路径 + 代码块」，路径是一等公民）。
 
 ## 技术栈
 
@@ -136,6 +138,7 @@ backend/
   tests/modelRouter.test.ts # 模型路由：角色优先级、旧变量兼容、阶段覆盖、缺 Key、压缩降级
   tests/anchoring.test.ts   # 阶段锚定：补齐计划、反推产物确认门禁、锚点冲突
   tests/autopilot.test.ts   # 自动作业：计划转步骤、遇阻分流、人工闭环后续跑、干预邮箱
+  tests/codegen.test.ts     # 编码阶段：路径安全、落盘重建、tsc 诊断转评审问题、代码接口
 ```
 
 ## 核心流程
@@ -198,7 +201,7 @@ backend/
 | GET | `/api/models` | 模型路由全表：角色、模型、供应商、是否配置 Key、阶段覆盖、告警 |
 | GET | `/api/models/:role` | 单个角色的路由详情（`generate` 附带阶段覆盖） |
 | GET | `/api/stages` | 阶段定义列表 |
-| POST | `/api/projects` | 创建项目，自动创建 5 个阶段 |
+| POST | `/api/projects` | 创建项目，自动创建 6 个阶段 |
 | GET | `/api/projects` | 项目列表 |
 | GET | `/api/projects/:id` | 项目详情 + 阶段进度 |
 | PATCH | `/api/projects/:id` | 修改项目简报 |
@@ -241,6 +244,9 @@ backend/
 | GET | `/api/autopilot/recoverable` | 未跑完的作业（进程重启后） |
 | POST | `/api/autopilot/recover` | 一键续跑全部未完成作业 |
 | POST | `/api/projects/:id/interventions` | 投递干预，body `{kind, ...}`：`directive`/`add_constraint`/`force_skip` |
+| GET | `/api/projects/:id/code` | 代码文件树（`generated`、`summary`、每文件行数，不含全文） |
+| GET | `/api/projects/:id/code/file?path=` | 单个代码文件内容 |
+| POST | `/api/projects/:id/code/recheck` | 只重跑 `tsc --noEmit`，返回 `pass` 与诊断问题 |
 | GET | `/api/projects/:id/interventions` | 干预列表，可按 `status` 过滤 |
 | POST | `/api/interventions/:interventionId/reject` | 撤回尚未被消费的干预 |
 | GET | `/api/runs/:id` | 单次运行记录（输入/输出/耗时） |
@@ -270,6 +276,9 @@ backend/
 | `JOB_ALREADY_RUNNING` | 作业正在被另一条循环执行 |
 | `JOB_FINISHED` | 作业已结束，不能再暂停/继续/取消 |
 | `NOTHING_TO_DO` | 补齐计划里没有需要执行的阶段 |
+| `CODE_NOT_GENERATED` | 该项目还没有落盘的代码，需先跑编码阶段 |
+| `TSC_NOT_AVAILABLE` | 本机未安装 typescript，无法做类型检查 |
+| `INVALID_PROJECT_ID` | 项目 ID 不符合白名单（防路径注入） |
 
 ## 用 PowerShell 跑一遍
 
@@ -313,14 +322,19 @@ Invoke-RestMethod -Method Post -Uri "$base/api/projects/$projectId/stages/design
 Invoke-RestMethod -Method Post -Uri "$base/api/projects/$projectId/stages/test/run" -ContentType 'application/json' -Body '{}'
 Invoke-RestMethod -Method Post -Uri "$base/api/projects/$projectId/stages/test/approve" -ContentType 'application/json' -Body '{}'
 
-# 7. 追溯与变更
+# 7. 编码（会落盘并跑 tsc，失败自动返修）
+Invoke-RestMethod -Method Post -Uri "$base/api/projects/$projectId/stages/implementation/run" -ContentType 'application/json' -Body '{"reviewMode":"full"}'
+Invoke-RestMethod -Method Post -Uri "$base/api/projects/$projectId/stages/implementation/approve" -ContentType 'application/json' -Body '{}'
+Invoke-RestMethod "$base/api/projects/$projectId/code"
+
+# 8. 追溯与变更
 Invoke-RestMethod "$base/api/projects/$projectId/trace"
 $changeBody = @{ description = '增加站内聊天功能，支持未读消息' } | ConvertTo-Json
 $change = Invoke-RestMethod -Method Post -Uri "$base/api/projects/$projectId/change-requests" -ContentType 'application/json' -Body $changeBody
 $change.impact
 Invoke-RestMethod -Method Post -Uri "$base/api/change-requests/$($change.id)/apply" -ContentType 'application/json' -Body '{}'
 
-# 8. 导出
+# 9. 导出
 Invoke-RestMethod "$base/api/projects/$projectId/export/markdown"
 ```
 
@@ -411,11 +425,13 @@ npm test
 - 仲裁验收契约：verdict 非法枚举 / `uphold_review` 空清单 / `partial` 缺单边清单 / Agent 抛错，四种都转人工且不产生 verdict；
 - 触发归类：两轮批评同一问题同时标记 `repeated_critique` 与 `unresolved_high`；
 - 模型路由：角色优先级、旧变量兼容、阶段覆盖、跨供应商客户端复用、缺 Key 报 503、同模型告警、`/api/models` 不泄露 Key；
-- 上下文压缩：走 `compress` 角色并裁到 200 字，模型故障时退回确定性压缩不丢上下文。
+- 上下文压缩：走 `compress` 角色并裁到 200 字，模型故障时退回确定性压缩不丢上下文；
+- 阶段锚定：补齐计划、反推产物确认门禁、锚点冲突与清除；
+- Autopilot：计划转步骤、遇阻分流（pause/assume/skip）、协商闭环后继续跑到 `done`、干预邮箱生效；
+- 编码阶段：路径安全（绝对路径/盘符/`..` 全部拒绝且不落盘到工作目录外）、重新生成清旧文件、`tsc` 诊断翻成 `high` 评审问题、代码接口。
 
 ## 当前未做（下一步）
 
-- Autopilot 作业层（断点续跑、干预邮箱）、阶段锚定与编码 Agent；
 - SSE/WebSocket 流式输出（目前 `run` 是同步返回，前端可轮询 `GET /api/runs/:id`）；
 - DOCX / PDF / XLSX 导出（当前是 JSON + Markdown）；
 - 用户认证、多租户、权限；
