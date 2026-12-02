@@ -2,6 +2,7 @@ import {
   classifyApproveError,
   decideStepOutcome,
   isTerminal,
+  isWaitableRunError,
   planToSteps,
   summarizeSteps,
   type AutopilotJob,
@@ -479,6 +480,27 @@ export class AutopilotService {
   private fail(job: AutopilotJob, step: AutopilotStep, error: unknown): StepResult {
     const message = error instanceof Error ? error.message : String(error);
     const code = error instanceof AppError ? error.code : 'STEP_FAILED';
+
+    // 门禁类错误不是故障，是"等你处理"：标 blocked 让人看得懂该做什么
+    if (isWaitableRunError(code)) {
+      this.deps.jobs.updateStep(step.id, {
+        status: 'waiting_human',
+        note: `${code}：${message}`,
+        finishedAt: null,
+      });
+      this.deps.jobs.updateJob(job.id, {
+        status: 'blocked',
+        blockedReason: `${code}：${message}`,
+      });
+      return {
+        job: this.mustGet(job.id),
+        step: this.deps.jobs.getStep(step.id),
+        outcome: 'wait_human',
+        reason: message,
+        finished: false,
+      };
+    }
+
     this.deps.jobs.updateStep(step.id, {
       status: 'failed',
       note: `${code}：${message}`,

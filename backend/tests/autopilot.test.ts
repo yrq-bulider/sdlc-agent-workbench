@@ -415,4 +415,31 @@ describe('autopilot 作业（F8，API）', () => {
     expect(stepped.json().finished).toBe(true);
     expect(stepped.json().outcome).toBe('finished');
   });
+
+  it('遇到阻塞问题是 blocked 等人，不是 failed 终止', async () => {
+    const id = await createProject();
+
+    // 先把上游批掉，再跑设计：设计会提出阻塞问题，停在 awaiting_answers
+    await post(`/api/projects/${id}/stages/initiation/run`, { reviewMode: 'off' });
+    await post(`/api/projects/${id}/stages/initiation/approve`);
+    await post(`/api/projects/${id}/stages/requirements/run`, { reviewMode: 'off' });
+    await post(`/api/projects/${id}/stages/requirements/approve`);
+    const design = await post(`/api/projects/${id}/stages/design/run`, { reviewMode: 'off' });
+    expect(design.json().stage.status).toBe('awaiting_answers');
+
+    // 作业接手时设计阶段仍有未回答的阻塞问题 → 应当 blocked
+    const created = await post(`/api/projects/${id}/autopilot`, {
+      onBlocking: 'pause',
+      reviewMode: 'off',
+    });
+    const jobId = created.json().job.id as string;
+    await post(`/api/autopilot/${jobId}/run`);
+    const settled = await waitJob(jobId);
+
+    expect((settled.job as { status: string }).status).toBe('blocked');
+    expect((settled.job as { blockedReason: string | null }).blockedReason ?? '').toContain(
+      'BLOCKING_QUESTIONS',
+    );
+    expect((settled.job as { error: string | null }).error).toBeNull();
+  });
 });

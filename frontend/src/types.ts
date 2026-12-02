@@ -1,0 +1,402 @@
+// 类型与 docs/frontend/api-contract.md 第 4 节保持一致
+
+export type StageKey =
+  | 'initiation' | 'requirements' | 'design'
+  | 'test' | 'implementation' | 'deployment'
+
+export type StageStatus =
+  | 'not_started' | 'ready' | 'running' | 'awaiting_answers'
+  | 'awaiting_approval' | 'approved' | 'stale' | 'failed'
+
+export interface Project {
+  id: string
+  name: string
+  oneLiner: string
+  goals: string[]
+  constraints: Record<string, unknown>
+  glossary: Record<string, string>
+  entryMode: 'scratch' | 'anchor' | 'intervention'
+  anchorStage: StageKey | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface Stage {
+  id: string
+  projectId: string
+  key: StageKey
+  title: string
+  status: StageStatus
+  order: number
+  approvedAt: string | null
+  updatedAt: string
+}
+
+export type Block =
+  | { id: string; type: 'heading'; level: 1 | 2 | 3; text: string }
+  | { id: string; type: 'paragraph'; text: string }
+  | { id: string; type: 'list'; items: string[] }
+  | { id: string; type: 'table'; headers: string[]; rows: string[][] }
+  | { id: string; type: 'diagram'; diagramKey: string }
+  | { id: string; type: 'requirement'; reqId: string; text: string; priority: 'P0' | 'P1' | 'P2' }
+  | { id: string; type: 'testcase'; caseId: string; title: string; steps: string[]; expected: string }
+  | { id: string; type: 'code'; language: string; source: string }
+  | { id: string; type: 'file'; path: string; language: string; content: string }
+
+export interface DiagramDraft {
+  key: string
+  type: 'mermaid' | 'plantuml'
+  title: string
+  source: string
+  sourceRefs: string[]
+}
+
+export interface ArtifactVersion {
+  id: string
+  artifactId: string
+  version: number
+  blocks: Block[]
+  diagrams: DiagramDraft[]
+  markdown: string
+  author: 'agent' | 'human'
+  changeSummary: string
+  baseVersionId: string | null
+  createdAt: string
+}
+
+export interface ArtifactDetail {
+  id: string
+  projectId: string
+  stageKey: StageKey
+  key: string
+  type: string
+  title: string
+  status: 'draft' | 'approved'
+  currentVersionId: string | null
+  inferred: boolean
+  inferredConfirmedAt: string | null
+  createdAt: string
+  updatedAt: string
+  currentVersion: ArtifactVersion | null
+  versions?: ArtifactVersion[]
+}
+
+export interface Question {
+  id: string
+  code: string
+  projectId: string
+  stageKey: StageKey
+  text: string
+  why: string
+  blocking: boolean
+  options: string[]
+  defaultAnswer: string | null
+  answer: string | null
+  status: 'open' | 'answered' | 'deferred'
+  createdAt: string
+  answeredAt: string | null
+}
+
+export interface ReviewIssue {
+  id: string
+  projectId: string
+  stageKey: StageKey
+  runId: string
+  severity: 'high' | 'medium' | 'low'
+  message: string
+  location: string
+  suggestion: string
+  resolved: boolean
+  createdAt: string
+}
+
+export interface TraceLinkRecord {
+  id: string
+  projectId: string
+  stageKey: StageKey
+  from: string
+  to: string
+  relation: 'derives_from' | 'realizes' | 'implements' | 'verifies' | 'depends_on'
+  createdAt: string
+}
+
+export interface TraceGraph {
+  nodes: Array<{ id: string; type: string }>
+  edges: TraceLinkRecord[]
+  matrix: Array<{ requirement: string; designs: string[]; tests: string[]; covered: boolean }>
+}
+
+export interface Run {
+  id: string
+  projectId: string
+  stageKey: StageKey
+  agentKey: string
+  model: string
+  status: 'success' | 'failed'
+  input: Record<string, unknown>
+  output: Record<string, unknown> | null
+  error: string | null
+  durationMs: number
+  createdAt: string
+}
+
+export interface StageDefinition {
+  key: StageKey
+  title: string
+  description: string
+  requiredUpstream: StageKey[]
+  requiredSlots: string[]
+  qualityChecks: string[]
+}
+
+export interface StageDetail {
+  project: Project
+  stage: Stage
+  definition: StageDefinition
+  artifacts: ArtifactDetail[]
+  questions: Question[]
+  reviews: ReviewIssue[]
+  traceLinks: TraceLinkRecord[]
+  latestRun: Run | null
+  canRun: boolean
+  missingUpstream: StageKey[]
+  reverseInference: boolean
+  pendingInferredCount: number
+  openNegotiations: number
+  openBlockingQuestions: Question[]
+}
+
+export interface DialogueThread {
+  id: string
+  projectId: string
+  stageKey: StageKey
+  targetStage: StageKey | null
+  type: 'review' | 'negotiation' | 'arbitration'
+  status: 'open' | 'resolved' | 'escalated' | 'aborted'
+  round: number
+  maxRounds: number
+  subject: string
+  artifactId: string | null
+  summary: string
+  summaryUntilSeq: number
+  createdAt: string
+  updatedAt: string
+}
+
+export type AgentKey =
+  | 'initiation' | 'requirements' | 'design' | 'test' | 'implementation' | 'deployment'
+  | 'reviewer' | 'arbitrator' | 'orchestrator' | 'human'
+
+export interface AgentMessage {
+  id: string
+  projectId: string
+  threadId: string
+  stageKey: StageKey
+  runId: string | null
+  seq: number
+  from: AgentKey
+  to: AgentKey
+  kind: 'proposal' | 'critique' | 'revision' | 'accept'
+    | 'reject' | 'escalate' | 'summary' | 'directive' | 'verdict'
+  round: number
+  content: string
+  payload: Record<string, unknown>
+  tokenEstimate: number
+  inWindow: boolean
+  createdAt: string
+}
+
+export interface ThreadSummary {
+  thread: DialogueThread
+  messageCount: number
+  windowSize: number
+  lastMessage: AgentMessage | null
+}
+
+export interface ThreadDetail {
+  thread: DialogueThread
+  context: { summary: string; summaryUntilSeq: number; compactedCount: number }
+  window: AgentMessage[]
+  messages: AgentMessage[]
+}
+
+export interface NegotiationResponse {
+  decision: 'accept' | 'counter' | 'clarify'
+  reasoning: string
+  operations: Array<{ op: 'add' | 'update' | 'remove'; target: string; content: string }>
+  risks: string[]
+}
+
+export interface ChangeRequest {
+  id: string
+  projectId: string
+  description: string
+  reason: string | null
+  impact: { seeds: string[]; nodes: string[]; stages: StageKey[]; summary: string } | null
+  source: 'manual' | 'agent'
+  originStage: StageKey | null
+  threadId: string | null
+  response: NegotiationResponse | null
+  status: 'analyzed' | 'proposed' | 'answered' | 'applied' | 'rejected' | 'cancelled'
+  createdAt: string
+  updatedAt: string
+}
+
+export interface NegotiationItem {
+  thread: DialogueThread
+  change: ChangeRequest
+}
+
+export interface ArbitrationSuggestion {
+  id: string
+  threadId: string
+  decision: { verdict: string; reasoning: string; evidence: string[] }
+  requiresHumanConfirm: boolean
+  createdAt: string
+}
+
+export interface ArbitrationItem {
+  thread: DialogueThread
+  triggers: string[]
+  suggestion: ArbitrationSuggestion | null
+}
+
+export interface CompletionPlan {
+  projectId: string
+  entryMode: 'scratch' | 'anchor' | 'intervention'
+  anchorStage: StageKey | null
+  stages: Array<{
+    stageKey: StageKey
+    title: string
+    order: number
+    status: StageStatus
+    direction: 'upstream' | 'anchor' | 'downstream' | 'main'
+    action: 'reuse' | 'infer' | 'run' | 'blocked'
+    reason: string
+    artifactCount: number
+    inferredPending: boolean
+  }>
+  next: StageKey | null
+  counts: { reuse: number; infer: number; run: number; blocked: number }
+  requiresConfirmation: Array<{ stageKey: StageKey; reason: string }>
+  blockers: string[]
+  notes: string[]
+}
+
+export interface AutopilotJob {
+  id: string
+  projectId: string
+  entryMode: string
+  anchorStage: StageKey | null
+  targetStage: StageKey
+  status: 'queued' | 'running' | 'paused' | 'blocked' | 'done' | 'failed' | 'cancelled'
+  onBlocking: 'pause' | 'assume' | 'skip'
+  autoApprove: boolean
+  reviewMode: 'off' | 'record' | 'full'
+  blockedReason: string | null
+  cursor: number
+  error: string | null
+  createdAt: string
+  startedAt: string | null
+  finishedAt: string | null
+}
+
+export interface AutopilotStep {
+  id: string
+  jobId: string
+  seq: number
+  stageKey: StageKey
+  action: 'infer' | 'forward'
+  status: 'pending' | 'running' | 'done' | 'failed' | 'skipped' | 'waiting_human'
+  runId: string | null
+  attempts: number
+  note: string | null
+}
+
+export interface AutopilotDetail {
+  job: AutopilotJob
+  steps: AutopilotStep[]
+  counts: Record<AutopilotStep['status'], number>
+  waiting: { step: AutopilotStep; reason: string } | null
+  pendingInterventions: number
+}
+
+export interface Intervention {
+  id: string
+  projectId: string
+  kind: 'directive' | 'add_constraint' | 'force_skip'
+  payload: Record<string, unknown>
+  status: 'pending' | 'applied' | 'rejected'
+  stageKey: StageKey | null
+  createdAt: string
+  appliedAt: string | null
+}
+
+export interface CodeTree {
+  generated: boolean
+  dir: string | null
+  tscAvailable: boolean
+  summary: { fileCount: number; lineCount: number; languages: string[]; entryCandidates: string[] } | null
+  files: Array<{ path: string; language: string; lineCount: number }>
+}
+
+export interface CodeFile {
+  path: string
+  language: string
+  content: string
+}
+
+export interface RecheckResult {
+  pass: boolean
+  diagnostics: Array<{ file: string; line: number | null; code: string; message: string }>
+  issues: ReviewIssue[]
+}
+
+export interface ProjectDetail {
+  project: Project
+  stages: Stage[]
+  progress: { approved: number; total: number; percent: number }
+}
+
+export interface ProjectListItem {
+  project: Project
+  stages: Stage[]
+  progress: { approved: number; total: number; percent: number }
+}
+
+export interface Health {
+  status: string
+  mode: string
+  models: Record<string, string>
+  time: string
+}
+
+export interface ApiError {
+  code: string
+  message: string
+  details?: Record<string, unknown>
+}
+
+export const STAGE_ORDER: StageKey[] = [
+  'initiation', 'requirements', 'design', 'test', 'implementation', 'deployment',
+]
+
+export const STAGE_TITLES: Record<StageKey, string> = {
+  initiation: '立项与可行性',
+  requirements: '需求分析',
+  design: '设计',
+  test: '测试',
+  implementation: '编码实现',
+  deployment: '部署与维护',
+}
+
+export const STAGE_STATUS_LABELS: Record<StageStatus, string> = {
+  not_started: '未开始',
+  ready: '就绪',
+  running: '运行中',
+  awaiting_answers: '待回答',
+  awaiting_approval: '待批准',
+  approved: '已批准',
+  stale: '已过期',
+  failed: '失败',
+}
