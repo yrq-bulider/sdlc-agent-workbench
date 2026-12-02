@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
-import { Link, NavLink, Route, Routes } from 'react-router-dom'
+import { Link, NavLink, Route, Routes, useLocation } from 'react-router-dom'
 import { api } from './api'
 import type { Health } from './types'
 import { ToastProvider } from './components/ui'
 import ProjectListPage from './pages/ProjectListPage'
 import NewProjectPage from './pages/NewProjectPage'
 import WorkbenchPage from './pages/WorkbenchPage'
+import ModelSettingsPage from './pages/ModelSettingsPage'
 
 /* ---------- 深浅双主题：auto 跟随系统，手动选择记在本地 ---------- */
 
@@ -47,11 +48,21 @@ export default function App() {
   const [health, setHealth] = useState<Health | null>(null)
   const [backendDown, setBackendDown] = useState(false)
   const theme = useTheme()
+  const location = useLocation()
 
   useEffect(() => {
-    api.health()
-      .then(setHealth)
-      .catch(() => setBackendDown(true))
+    const refresh = () => {
+      api.health()
+        .then((next) => {
+          setHealth(next)
+          setBackendDown(false)
+        })
+        .catch(() => setBackendDown(true))
+    }
+    refresh()
+    // 设置页保存后广播，让顶部状态实时反映模式变化，不必手动刷新
+    window.addEventListener('sdlc:health-refresh', refresh)
+    return () => window.removeEventListener('sdlc:health-refresh', refresh)
   }, [])
 
   return (
@@ -66,6 +77,7 @@ export default function App() {
           <nav className="topbar-nav">
             <NavLink to="/" end>项目</NavLink>
             <NavLink to="/projects/new">新建项目</NavLink>
+            <NavLink to="/settings">模型设置</NavLink>
           </nav>
           <button
             className="theme-toggle"
@@ -86,10 +98,13 @@ export default function App() {
             </span>
           </div>
         </header>
-        {health?.mode === 'mock' && (
+        {health?.mode === 'mock' && location.pathname !== '/settings' && (
           <div className="mock-banner">
             <span>演示模式</span>
-            <span>产物由规则生成（mock Agent），非真实模型输出。配置 LLM Key 后启动后端可切换到真实模式。</span>
+            <span>
+              产物由规则生成（mock Agent），非真实模型输出。<Link to="/settings">去设置</Link>
+              填写模型 Key 并切到「真实模型」，保存后立即生效，无需重启。
+            </span>
           </div>
         )}
         <div className="app-body">
@@ -97,6 +112,7 @@ export default function App() {
             <Route path="/" element={<ProjectListPage />} />
             <Route path="/projects/new" element={<NewProjectPage />} />
             <Route path="/projects/:id" element={<WorkbenchPage />} />
+            <Route path="/settings" element={<ModelSettingsPage />} />
           </Routes>
         </div>
       </div>

@@ -16,6 +16,7 @@ import type { RequirementResponder } from './agents/requirementResponder';
 import type { Arbitrator } from './agents/arbitrator';
 import type { DialogueRepo } from './db/dialogueRepo';
 import type { MaterialRepo } from './db/materialRepo';
+import type { SettingsRepo } from './db/settingsRepo';
 import type { DialogueWindow } from './services/dialogueWindow';
 import type { NegotiationService } from './services/negotiation';
 import type { ArbitrationService } from './services/arbitration';
@@ -39,6 +40,7 @@ export interface AppContext {
   changes: ChangeRepo;
   dialogue: DialogueRepo;
   materials: MaterialRepo;
+  settings: SettingsRepo;
   dialogueWindow: DialogueWindow;
   agentRunner: AgentRunner;
   modelRouter: ModelRouter;

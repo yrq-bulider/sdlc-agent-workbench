@@ -257,4 +257,11 @@ CREATE TABLE IF NOT EXISTS stage_materials (
 
 CREATE INDEX IF NOT EXISTS idx_materials_stage
   ON stage_materials(project_id, stage_key, created_at);
+
+-- 应用级设置（模型路由等），单机本地工具，按 key 存 JSON
+CREATE TABLE IF NOT EXISTS app_settings (
+  key TEXT PRIMARY KEY,
+  value_json TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
 `;

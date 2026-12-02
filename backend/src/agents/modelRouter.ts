@@ -1,7 +1,9 @@
 import OpenAI from 'openai';
-import type { AgentRole, AppConfig, ModelRoutingConfig, RoleModelConfig } from '../config';
+import type { AgentRole, AppConfig, LlmMode, ModelRoutingConfig, RoleModelConfig } from '../config';
 import { AGENT_ROLES } from '../config';
 import type { StageKey } from '../domain/stages';
+import type { ModelSettings } from '../domain/modelSettings';
+import { routingFromSettings } from '../domain/modelSettings';
 import { AppError } from '../lib/errors';
 
 export interface ResolveOptions {
@@ -49,8 +51,12 @@ export interface ModelRoutingDescription {
  */
 export interface ModelRouter {
   readonly mode: 'mock' | 'openai';
+  /** 当前是否可以真正调用模型（openai 模式且生成角色有 Key） */
+  readonly live: boolean;
   resolve(role: AgentRole, options?: ResolveOptions): ModelTarget;
   describe(): ModelRoutingDescription;
+  /** 运行时替换路由（界面保存后即时生效，不必重启） */
+  applySettings(settings: ModelSettings): void;
 }
 
 /** 从 baseURL 推导供应商名，未知域名退回主机名 */
@@ -87,6 +93,8 @@ export interface RoleModelRouterOptions {
 export class RoleModelRouter implements ModelRouter {
   private readonly clients = new Map<string, OpenAI>();
   private readonly clientFactory: (config: { apiKey: string; baseURL: string }) => OpenAI;
+  private routing: ModelRoutingConfig;
+  private currentMode: LlmMode;
 
   constructor(
     private readonly config: AppConfig,
@@ -94,14 +102,33 @@ export class RoleModelRouter implements ModelRouter {
   ) {
     this.clientFactory =
       options.clientFactory ?? ((clientConfig) => new OpenAI(clientConfig));
+    this.routing = config.models;
+    this.currentMode = config.llmMode;
   }
 
   get mode(): 'mock' | 'openai' {
-    return this.config.llmMode;
+    return this.currentMode;
+  }
+
+  /**
+   * 只有"想用真实模型"且"生成角色确实有 Key"才算可用。
+   * 生成是主链路，它不可用时整个流程退回 mock，比半真半假更容易排查。
+   */
+  get live(): boolean {
+    return this.currentMode === 'openai' && Boolean(this.routing.generate.apiKey);
+  }
+
+  applySettings(settings: ModelSettings): void {
+    // 先转换（可能抛 PROVIDER_NOT_FOUND），校验通过后才改状态，避免改到一半
+    const next = routingFromSettings(settings);
+    this.routing = next;
+    this.currentMode = settings.mode;
+    // Key 可能被换掉，旧客户端留着没意义
+    this.clients.clear();
   }
 
   resolve(role: AgentRole, options: ResolveOptions = {}): ModelTarget {
-    const routing: ModelRoutingConfig = this.config.models;
+    const routing: ModelRoutingConfig = this.routing;
     const base: RoleModelConfig = routing[role];
 
     let settings = base;
@@ -137,9 +164,9 @@ export class RoleModelRouter implements ModelRouter {
   }
 
   describe(): ModelRoutingDescription {
-    const routing = this.config.models;
+    const routing = this.routing;
     return {
-      mode: this.config.llmMode,
+      mode: this.currentMode,
       roles: AGENT_ROLES.map((role) => {
         const settings = routing[role];
         return {
@@ -163,7 +190,7 @@ export class RoleModelRouter implements ModelRouter {
 
   /** 自洽性偏差检查（ADR B4）：评审/仲裁与生成同模型时，模型倾向于认可自己的产出 */
   warnings(): string[] {
-    const routing = this.config.models;
+    const routing = this.routing;
     const warnings: string[] = [];
     if (routing.review.model === routing.generate.model) {
       warnings.push(
@@ -183,7 +210,7 @@ export class RoleModelRouter implements ModelRouter {
         );
       }
     }
-    if (this.config.llmMode === 'openai') {
+    if (this.currentMode === 'openai') {
       for (const role of AGENT_ROLES) {
         if (!routing[role].apiKey) {
           warnings.push(

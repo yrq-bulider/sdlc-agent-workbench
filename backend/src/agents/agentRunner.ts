@@ -8,27 +8,31 @@ import { createMockAgent } from './mockAgent';
 import { LlmStageAgent } from './llmAgent';
 import { RoleModelRouter, type ModelRouter } from './modelRouter';
 
+/**
+ * 生成侧入口。
+ *
+ * 早期版本在构造时就决定用 mock 还是 LLM，导致界面上填完 Key 必须重启才生效。
+ * 现在两种实现都备好，每次 run 时按路由"当前是否可用"选择，
+ * 因此界面上切换模式 / 填 Key 之后立刻就能跑。
+ */
 export class AgentRunner implements StageAgent {
-  private readonly delegate: StageAgent;
-  readonly mode: 'mock' | 'openai';
+  private readonly llm: LlmStageAgent;
+  private readonly mock: StageAgent;
+  private readonly router: ModelRouter;
 
   constructor(config: AppConfig, router?: ModelRouter) {
-    if (config.llmMode === 'openai' && config.openai.apiKey) {
-      this.delegate = new LlmStageAgent(router ?? new RoleModelRouter(config));
-      this.mode = 'openai';
-    } else {
-      if (config.llmMode === 'openai' && !config.openai.apiKey) {
-        console.warn(
-          '[agent] LLM_MODE=openai 但没有 OPENAI_API_KEY，自动降级为 mock 模式。',
-        );
-      }
-      this.delegate = createMockAgent();
-      this.mode = 'mock';
-    }
+    this.router = router ?? new RoleModelRouter(config);
+    this.llm = new LlmStageAgent(this.router);
+    this.mock = createMockAgent();
+  }
+
+  get mode(): 'mock' | 'openai' {
+    return this.router.live ? 'openai' : 'mock';
   }
 
   async run(definition: StageDefinition, input: StageInput): Promise<AgentResult> {
-    const result = await this.delegate.run(definition, input);
+    const delegate: StageAgent = this.router.live ? this.llm : this.mock;
+    const result = await delegate.run(definition, input);
     const output: StageOutput = StageOutputSchema.parse(result.output);
     return { ...result, output };
   }

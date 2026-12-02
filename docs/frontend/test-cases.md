@@ -11,7 +11,7 @@
 
 | 层         | 方式                                  | 结果                           |
 | --------- | ----------------------------------- | ---------------------------- |
-| 后端单元 / 接口 | `vitest run`（11 个文件）                | **90 / 90 通过**               |
+| 后端单元 / 接口 | `vitest run`（12 个文件）                | **100 / 100 通过**             |
 | 后端类型      | `tsc --noEmit`                      | 通过                           |
 | 端到端验收     | `tsx` 脚本跑真实 HTTP 接口（临时内存库 + 临时导出目录） | **39 / 39 通过**               |
 | 前端类型 + 构建 | `tsc --noEmit && vite build`        | 通过（主包 327 kB，mermaid 拆包 + 进入视口才加载） |
@@ -36,6 +36,7 @@
 | `tests/codegen.test.ts`     |  12 | 路径注入防护、落盘重建、tsc 诊断转评审问题、代码接口         |
 | `tests/migration.test.ts`   |   2 | 老库 `ensureColumns` 幂等补列、默认值、重复启动     |
 | `tests/materials.test.ts`   |   7 | 阶段材料上传（文本/图片/拒绝非法）、详情列出、删除清理、材料进入生成上下文 |
+| `tests/settings.test.ts`    |  10 | 模型设置脱敏、保存后热生效、阶段覆盖、Key 保留/清除、非法供应商 400、连通性测试 |
 
 ---
 
@@ -153,7 +154,7 @@
 - **现象**：`POST /api/questions/:id/answer {answer:""}` → 400 `VALIDATION_ERROR`。
 - **为什么错**：契约 2 与 6.2 约定该场景返回 `ANSWER_REQUIRED`，前端按 code 做引导；`AnswerQuestionSchema` 里的 `.refine` 抢在编排器之前拦截，导致同一规则两处实现、错误码不一致。
 - **修复**：去掉 Schema 里的非空 refine，只保留 `useDefault` 默认值；空答案统一由 `Orchestrator.answerQuestion` 抛 `ANSWER_REQUIRED`（唯一来源）。
-- **回归**：E2E D2 断言 409 `ANSWER_REQUIRED`；全量 90 项通过。
+- **回归**：E2E D2 断言 409 `ANSWER_REQUIRED`；全量 100 项通过。
 
 ### BUG-03 前端读不到后端真实字段，工作台白屏
 
