@@ -89,6 +89,10 @@ LLM_MAX_TOKENS_ARBITRATE=16000         # 开 thinking 的模型要把预算放�
 配置后可用 `GET /api/models` 核对实际生效的路由与告警。各角色适合什么模型、怎么组合、常见坑，见
 [`docs/architecture/model-selection.md`](../docs/architecture/model-selection.md)。
 
+**也可以不改 `.env`**：打开前端 `http://127.0.0.1:5173/settings`，在界面上填 Key、选模型、测连通性，
+保存后**立即生效、无需重启**。界面保存的配置存在本地库 `app_settings` 表，优先级高于环境变量；
+点"恢复默认"即删除覆盖、退回 `.env`。接口只回传 Key 掩码，明文不出库。
+
 ## 目录结构
 
 ```text

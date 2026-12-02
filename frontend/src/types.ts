@@ -461,3 +461,95 @@ export const STAGE_STATUS_LABELS: Record<StageStatus, string> = {
   stale: '已过期',
   failed: '失败',
 }
+
+/* ---------- 模型设置（F13） ---------- */
+
+export type AgentRole = 'generate' | 'review' | 'arbitrate' | 'negotiate' | 'compress'
+
+export const AGENT_ROLE_META: Record<AgentRole, { title: string; desc: string }> = {
+  generate: { title: '生成产物', desc: '按阶段产出文档与代码，量大，要求 JSON 稳定、能长输出' },
+  review: { title: '语义评审', desc: '挑产物里的问题，必须与生成用不同模型，否则会自我认可' },
+  arbitrate: { title: '仲裁裁决', desc: '读全文证据做取舍，调用频次低但要求最强推理与长上下文' },
+  negotiate: { title: '需求协商', desc: '把设计要求改写成需求增量，要求严格服从字段契约' },
+  compress: { title: '上下文压缩', desc: '把长对话压成摘要，高频低价值，越便宜越好' },
+}
+
+export interface ModelProviderView {
+  id: string
+  name: string
+  baseURL: string
+  keySet: boolean
+  keyMask: string
+}
+
+export interface RoleAssignment {
+  providerId: string
+  model: string
+  temperature: number
+  maxTokens: number
+}
+
+export interface StageAssignment {
+  providerId?: string
+  model: string
+}
+
+export interface ModelSettingsView {
+  mode: 'mock' | 'openai'
+  defaultProviderId: string
+  roles: Record<AgentRole, RoleAssignment>
+  stageOverrides: Partial<Record<StageKey, StageAssignment>>
+  providers: ModelProviderView[]
+}
+
+export interface ProviderPreset {
+  id: string
+  name: string
+  baseURL: string
+  models: string[]
+  note?: string
+}
+
+export interface RoleDescription {
+  role: AgentRole
+  model: string
+  provider: string
+  baseURL: string
+  temperature: number
+  maxTokens: number
+  configured: boolean
+}
+
+export interface ModelSettingsResponse {
+  settings: ModelSettingsView
+  presets: ProviderPreset[]
+  effective: {
+    mode: 'mock' | 'openai'
+    roles: RoleDescription[]
+    stageOverrides: Array<{ stage: string; model: string; provider: string }>
+    warnings: string[]
+  }
+  live: boolean
+  source: 'env' | 'saved'
+}
+
+export interface ModelTestResult {
+  ok: boolean
+  latencyMs: number
+  provider: string
+  model: string
+  reply?: string
+  usage?: { inputTokens: number; outputTokens: number }
+  status?: number | null
+  code?: string | null
+  message?: string
+}
+
+/** 保存时的入参：apiKey 缺省表示"沿用原值"，空串表示"清除" */
+export interface ModelSettingsInput {
+  mode: 'mock' | 'openai'
+  providers: Array<{ id: string; name: string; baseURL: string; apiKey?: string }>
+  defaultProviderId: string
+  roles: Record<AgentRole, RoleAssignment>
+  stageOverrides: Record<string, { providerId?: string; model: string }>
+}

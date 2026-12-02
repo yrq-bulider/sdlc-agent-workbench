@@ -27,7 +27,10 @@ import {
 import { LlmArbitrator, MockArbitrator, type Arbitrator } from './agents/arbitrator';
 import { DialogueRepo } from './db/dialogueRepo';
 import { MaterialRepo } from './db/materialRepo';
-import { DeterministicCompressor, DialogueWindow } from './services/dialogueWindow';
+import { SettingsRepo } from './db/settingsRepo';
+import type { ModelSettings } from './domain/modelSettings';
+import { settingsFromConfig } from './domain/modelSettings';
+import { DeterministicCompressor, DialogueWindow, type Compressor } from './services/dialogueWindow';
 import { ImpactAnalyzer } from './services/impactAnalyzer';
 import { NegotiationService } from './services/negotiation';
 import { ArbitrationService } from './services/arbitration';
@@ -54,6 +57,7 @@ import { autopilotRoutes } from './routes/autopilot';
 import { interventionRoutes } from './routes/interventions';
 import { codegenRoutes } from './routes/codegen';
 import { materialRoutes } from './routes/materials';
+import { settingsRoutes } from './routes/settings';
 
 export interface BuildAppOptions {
   dbPath?: string;
@@ -107,19 +111,61 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
     options.uploadsRoot ? { rootDir: options.uploadsRoot } : {},
   );
   const modelRouter = new RoleModelRouter(config);
-  const llmAvailable = config.llmMode === 'openai' && Boolean(config.openai.apiKey);
-  const dialogueWindow = new DialogueWindow(
-    dialogue,
-    llmAvailable ? new LlmCompressor(modelRouter) : new DeterministicCompressor(),
-  );
+  const settingsRepo = new SettingsRepo(db);
+  // 界面保存过的设置优先于环境变量；读不出来就回落 env，保证服务起得来
+  const storedSettings = settingsRepo.get<ModelSettings>('models');
+  if (storedSettings) {
+    try {
+      modelRouter.applySettings(storedSettings);
+    } catch (error) {
+      console.warn('[model-router] 已保存的模型设置无效，回退到环境变量配置：', error);
+    }
+  }
+
+  // 两套实现都备好，每次调用按"当前是否可用"选择，界面改完无需重启
+  const llmReviewer = new LlmSemanticReviewer(modelRouter);
+  const mockReviewer = new MockSemanticReviewer();
+  const semanticReviewer: SemanticReviewer = {
+    get name() {
+      return (modelRouter.live ? llmReviewer : mockReviewer).name;
+    },
+    review: (request) =>
+      modelRouter.live ? llmReviewer.review(request) : mockReviewer.review(request),
+  };
+
+  const llmResponder = new LlmRequirementResponder(modelRouter);
+  const mockResponder = new MockRequirementResponder();
+  const requirementResponder: RequirementResponder = {
+    get name() {
+      return (modelRouter.live ? llmResponder : mockResponder).name;
+    },
+    respond: (request) =>
+      modelRouter.live ? llmResponder.respond(request) : mockResponder.respond(request),
+  };
+
+  const llmArbitrator = new LlmArbitrator(modelRouter);
+  const mockArbitrator = new MockArbitrator();
+  const arbitrator: Arbitrator = {
+    get name() {
+      return (modelRouter.live ? llmArbitrator : mockArbitrator).name;
+    },
+    arbitrate: (request) =>
+      modelRouter.live ? llmArbitrator.arbitrate(request) : mockArbitrator.arbitrate(request),
+  };
+
+  const llmCompressor = new LlmCompressor(modelRouter);
+  const deterministicCompressor = new DeterministicCompressor();
+  const compressor: Compressor = {
+    get name() {
+      return (modelRouter.live ? llmCompressor : deterministicCompressor).name;
+    },
+    compress: (input) =>
+      modelRouter.live ? llmCompressor.compress(input) : deterministicCompressor.compress(input),
+  };
+
+  const dialogueWindow = new DialogueWindow(dialogue, compressor);
   const agentRunner = new AgentRunner(config, modelRouter);
   const impactAnalyzer = new ImpactAnalyzer();
-  const semanticReviewer: SemanticReviewer = llmAvailable
-    ? new LlmSemanticReviewer(modelRouter)
-    : new MockSemanticReviewer();
-  const requirementResponder: RequirementResponder = llmAvailable
-    ? new LlmRequirementResponder(modelRouter)
-    : new MockRequirementResponder();
   const negotiation = new NegotiationService({
     db,
     stages,
@@ -131,9 +177,6 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
     impactAnalyzer,
     responder: requirementResponder,
   });
-  const arbitrator: Arbitrator = llmAvailable
-    ? new LlmArbitrator(modelRouter)
-    : new MockArbitrator();
   const arbitration = new ArbitrationService({ dialogue, arbitrator });
   const anchoring = new AnchoringService({ projects, stages, artifacts });
   const jobs = new AutopilotRepo(db);
@@ -155,6 +198,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
     changes,
     dialogue,
     materials,
+    settings: settingsRepo,
     dialogueWindow,
     agentRunner,
     modelRouter,
@@ -304,6 +348,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
   await interventionRoutes(app, ctx);
   await codegenRoutes(app, ctx);
   await materialRoutes(app, ctx);
+  await settingsRoutes(app, ctx);
 
   app.addHook('onClose', async () => {
     db.close();

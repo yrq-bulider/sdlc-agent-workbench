@@ -542,7 +542,42 @@ export interface AutopilotStep {
 | GET | `/api/projects/:id/code/file?path=` | 单文件全文 |
 | POST | `/api/projects/:id/code/recheck` | 只重跑 `tsc`，返回 `{pass, diagnostics[], issues[]}` |
 
-### 6.12 其他
+### 6.12 模型设置（可视化配置）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/settings/models` | 当前设置（Key 已脱敏）、预置供应商、实际生效路由、`source`（`env` / `saved`） |
+| PUT | `/api/settings/models` | 保存并**立即热生效**，无需重启后端 |
+| DELETE | `/api/settings/models` | 删除界面覆盖，退回环境变量配置 |
+| POST | `/api/settings/models/test` | 真实发一次最小请求，区分 Key 错 / 地址错 / 模型名错 |
+
+保存体：
+
+```jsonc
+{
+  "mode": "openai",                 // mock | openai
+  "providers": [                    // 供应商 = baseURL + Key，角色只引用 id
+    { "id": "p-1", "name": "DeepSeek", "baseURL": "https://api.deepseek.com/v1", "apiKey": "sk-..." }
+  ],
+  "defaultProviderId": "p-1",
+  "roles": {                        // 五个角色必须全给
+    "generate":  { "providerId": "p-1", "model": "deepseek-flash", "temperature": 0.3, "maxTokens": 16000 },
+    "review":    { "providerId": "p-2", "model": "glm-5.3", "temperature": 0.1, "maxTokens": 2000 },
+    "arbitrate": { "providerId": "p-1", "model": "deepseek-v4-pro", "temperature": 0.1, "maxTokens": 16000 },
+    "negotiate": { "providerId": "p-1", "model": "deepseek-flash", "temperature": 0.2, "maxTokens": 2000 },
+    "compress":  { "providerId": "p-1", "model": "deepseek-flash", "temperature": 0.2, "maxTokens": 600 }
+  },
+  "stageOverrides": { "implementation": { "model": "deepseek-v4-pro" } }  // providerId 省略则继承 generate
+}
+```
+
+关键约定：
+
+- **Key 只写不读**：`apiKey` 缺省表示"沿用原 Key"，空串表示"清除"；响应一律只给 `keySet` + `keyMask`，明文不出接口、不进日志。
+- `stageOverrides` 允许只给部分阶段；引用不存在的 provider 或未知阶段返回 400（`PROVIDER_NOT_FOUND` / `DEFAULT_PROVIDER_NOT_FOUND` / `UNKNOWN_STAGE`），且**校验失败不改动已生效配置**。
+- 保存时先热应用再落库，`GET /api/health` 的 `mode` 与 `GET /api/models` 会立刻反映新值。
+
+### 6.13 其他
 
 | 方法 | 路径 | 说明 |
 |---|---|---|

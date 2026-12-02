@@ -10,6 +10,9 @@ import type {
   CompletionPlan,
   Health,
   Intervention,
+  ModelSettingsInput,
+  ModelSettingsResponse,
+  ModelTestResult,
   NegotiationItem,
   ProjectDetail,
   ProjectListItem,
@@ -181,4 +184,16 @@ export const api = {
   recheckCode: (id: string) => post<RecheckResult>(`/api/projects/${id}/code/recheck`),
 
   getRun: (id: string) => request<Run>(`/api/runs/${id}`),
+
+  /* ---------- 模型设置 ---------- */
+  getModelSettings: () => request<ModelSettingsResponse>('/api/settings/models'),
+  saveModelSettings: (body: ModelSettingsInput) =>
+    request<ModelSettingsResponse>('/api/settings/models', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  resetModelSettings: () =>
+    request<ModelSettingsResponse>('/api/settings/models', { method: 'DELETE' }),
+  testModel: (body: { providerId?: string; baseURL?: string; apiKey?: string; model: string }) =>
+    post<ModelTestResult>('/api/settings/models/test', body),
 }
