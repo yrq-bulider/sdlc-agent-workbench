@@ -87,7 +87,16 @@ export default function App() {
             <span className="ico">{THEME_META[theme.mode].icon}</span>
             <span className="label">{THEME_META[theme.mode].label}</span>
           </button>
-          <div className="topbar-status">
+          <div
+            className="topbar-status"
+            title={
+              backendDown
+                ? '后端未连接（启动 backend：npm run dev）'
+                : health
+                  ? `后端在线 · ${health.mode} 模式`
+                  : '连接中…'
+            }
+          >
             <span className={backendDown ? 'dot off' : 'dot'} />
             <span className="label">
               {backendDown
@@ -102,8 +111,9 @@ export default function App() {
           <div className="mock-banner">
             <span>演示模式</span>
             <span>
-              产物由规则生成（mock Agent），非真实模型输出。<Link to="/settings">去设置</Link>
-              填写模型 Key 并切到「真实模型」，保存后立即生效，无需重启。
+              没配模型 Key，产物由内置规则模板生成（mock Agent）：流程、门禁、评审、协商都能走通，
+              但内容只适合看流程、不适合当交付物。<Link to="/settings">去设置</Link>
+              填 Key 并切到「真实模型」，保存即生效，无需重启。
             </span>
           </div>
         )}

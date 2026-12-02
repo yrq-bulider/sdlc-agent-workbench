@@ -90,6 +90,20 @@ function defaultLogger(config: AppConfig) {
   };
 }
 
+/**
+ * 同一接口两套实现（真实模型 / 规则 mock），每次调用按"当前是否可用"分发。
+ * 这样在设置页填完 Key 保存后立刻生效，不必重启服务；也不必为每个角色写一遍转发样板。
+ */
+function byMode<T extends object>(isLive: () => boolean, live: T, mock: T): T {
+  return new Proxy({} as T, {
+    get(_target, property) {
+      const impl: T = isLive() ? live : mock;
+      const value = Reflect.get(impl, property);
+      return typeof value === 'function' ? value.bind(impl) : value;
+    },
+  });
+}
+
 export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp> {
   const config = loadConfig({
     ...(options.dbPath ? { dbPath: options.dbPath } : {}),
@@ -123,45 +137,26 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
   }
 
   // 两套实现都备好，每次调用按"当前是否可用"选择，界面改完无需重启
-  const llmReviewer = new LlmSemanticReviewer(modelRouter);
-  const mockReviewer = new MockSemanticReviewer();
-  const semanticReviewer: SemanticReviewer = {
-    get name() {
-      return (modelRouter.live ? llmReviewer : mockReviewer).name;
-    },
-    review: (request) =>
-      modelRouter.live ? llmReviewer.review(request) : mockReviewer.review(request),
-  };
-
-  const llmResponder = new LlmRequirementResponder(modelRouter);
-  const mockResponder = new MockRequirementResponder();
-  const requirementResponder: RequirementResponder = {
-    get name() {
-      return (modelRouter.live ? llmResponder : mockResponder).name;
-    },
-    respond: (request) =>
-      modelRouter.live ? llmResponder.respond(request) : mockResponder.respond(request),
-  };
-
-  const llmArbitrator = new LlmArbitrator(modelRouter);
-  const mockArbitrator = new MockArbitrator();
-  const arbitrator: Arbitrator = {
-    get name() {
-      return (modelRouter.live ? llmArbitrator : mockArbitrator).name;
-    },
-    arbitrate: (request) =>
-      modelRouter.live ? llmArbitrator.arbitrate(request) : mockArbitrator.arbitrate(request),
-  };
-
-  const llmCompressor = new LlmCompressor(modelRouter);
-  const deterministicCompressor = new DeterministicCompressor();
-  const compressor: Compressor = {
-    get name() {
-      return (modelRouter.live ? llmCompressor : deterministicCompressor).name;
-    },
-    compress: (input) =>
-      modelRouter.live ? llmCompressor.compress(input) : deterministicCompressor.compress(input),
-  };
+  const semanticReviewer = byMode<SemanticReviewer>(
+    () => modelRouter.live,
+    new LlmSemanticReviewer(modelRouter),
+    new MockSemanticReviewer(),
+  );
+  const requirementResponder = byMode<RequirementResponder>(
+    () => modelRouter.live,
+    new LlmRequirementResponder(modelRouter),
+    new MockRequirementResponder(),
+  );
+  const arbitrator = byMode<Arbitrator>(
+    () => modelRouter.live,
+    new LlmArbitrator(modelRouter),
+    new MockArbitrator(),
+  );
+  const compressor = byMode<Compressor>(
+    () => modelRouter.live,
+    new LlmCompressor(modelRouter),
+    new DeterministicCompressor(),
+  );
 
   const dialogueWindow = new DialogueWindow(dialogue, compressor);
   const agentRunner = new AgentRunner(config, modelRouter);

@@ -62,8 +62,6 @@ export const UploadMaterialSchema = z
     message: 'contentBase64 与 text 必须且只能提供一个',
   });
 
-export type UploadMaterialInput = z.infer<typeof UploadMaterialSchema>;
-
 export function extensionOf(filename: string): string {
   return path.extname(filename).toLowerCase();
 }

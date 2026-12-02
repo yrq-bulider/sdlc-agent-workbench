@@ -1,7 +1,7 @@
 import type OpenAI from 'openai';
 import type { AgentMessage, DialogueThread } from '../domain/dialogue';
 import type { ArbitrationTrigger } from '../domain/arbitration';
-import { VERDICT_LABELS, issueKey } from '../domain/arbitration';
+import { issueKey } from '../domain/arbitration';
 import type { ReviewIssueInput } from '../domain/types';
 import { parseJsonContent } from './jsonContent';
 import type { ModelRouter } from './modelRouter';
@@ -11,8 +11,7 @@ import type { ModelRouter } from './modelRouter';
  * 与评审 Agent 的区别：评审只找缺陷，仲裁要在"两方意见"之间做取舍并给理由。
  * 返回 raw（未校验的对象/字符串），验收契约由 ArbitrationService 统一校验，
  * 这样"结论必须可机器判定"这条规则不会被某个 Agent 实现绕过去。
- */
-export interface ArbitrationRequest {
+ */export interface ArbitrationRequest {
   thread: DialogueThread;
   /** 归类的触发理由（ADR D1） */
   triggers: ArbitrationTrigger[];
@@ -207,9 +206,4 @@ export class LlmArbitrator implements Arbitrator {
     }
     return parseJsonContent(content);
   }
-}
-
-/** 便于日志与消息文案引用 */
-export function describeVerdict(verdict: keyof typeof VERDICT_LABELS): string {
-  return VERDICT_LABELS[verdict];
 }

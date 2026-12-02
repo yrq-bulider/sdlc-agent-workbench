@@ -197,5 +197,4 @@ export function plannedRunnable(plan: CompletionPlan): StageKey[] {
     .map((stage) => stage.stageKey);
 }
 
-export const PLAN_ACTIONS: readonly PlanAction[] = ['reuse', 'infer', 'run', 'blocked'];
 export const STAGE_ORDER = STAGE_DEFINITIONS.map((definition) => definition.key);

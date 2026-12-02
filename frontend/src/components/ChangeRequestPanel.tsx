@@ -123,7 +123,8 @@ export default function ChangeRequestPanel({
         const meta = STATUS_META[change.status] ?? { color: 'grey', label: change.status }
         return (
           <div key={change.id} className="intervention-row" style={{ alignItems: 'flex-start' }}>
-            <div style={{ flex: 1, minWidth: 0 }}>
+            {/* 左列只有 200 多像素：描述必须独占一行，否则中文会被压成竖排 */}
+            <div style={{ flex: '1 1 100%', minWidth: 0 }}>
               <div style={{ fontWeight: 600, fontSize: 12.5 }}>{change.description}</div>
               <div style={{ fontSize: 11.5, color: 'var(--text-3)', marginTop: 2 }}>
                 {formatTime(change.createdAt)}

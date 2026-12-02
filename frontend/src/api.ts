@@ -15,14 +15,12 @@ import type {
   ModelTestResult,
   NegotiationItem,
   ProjectDetail,
-  ProjectListItem,
   Question,
   RecheckResult,
   Run,
   Stage,
   StageDetail,
   StageKey,
-  StageMaterial,
   StageMaterialDetail,
   ThreadDetail,
   ThreadSummary,
@@ -72,7 +70,7 @@ const post = <T>(path: string, body?: unknown) =>
 export const api = {
   health: () => request<Health>('/api/health'),
 
-  listProjects: () => request<{ items: ProjectListItem[] }>('/api/projects'),
+  listProjects: () => request<{ items: ProjectDetail[] }>('/api/projects'),
   createProject: (body: {
     name: string
     oneLiner: string
@@ -100,8 +98,6 @@ export const api = {
     ),
 
   /* ---------- 阶段材料 ---------- */
-  listMaterials: (id: string, stage: StageKey) =>
-    request<{ items: StageMaterial[] }>(`/api/projects/${id}/stages/${stage}/materials`),
   uploadMaterial: (
     id: string,
     stage: StageKey,
@@ -182,8 +178,6 @@ export const api = {
   getCodeFile: (id: string, path: string) =>
     request<CodeFile>(`/api/projects/${id}/code/file?path=${encodeURIComponent(path)}`),
   recheckCode: (id: string) => post<RecheckResult>(`/api/projects/${id}/code/recheck`),
-
-  getRun: (id: string) => request<Run>(`/api/runs/${id}`),
 
   /* ---------- 模型设置 ---------- */
   getModelSettings: () => request<ModelSettingsResponse>('/api/settings/models'),

@@ -332,6 +332,65 @@ function ActionBar({ projectId, detail, onRefresh }: StageActionsProps) {
   )
 }
 
+/* ---------- 阶段说明：点运行之前先知道会发生什么 ---------- */
+
+const ARTIFACT_LABELS: Record<string, string> = {
+  feasibility: '可行性分析报告',
+  srs: '需求规格说明书',
+  design: '概要/详细设计说明书',
+  'test-plan': '测试计划与用例',
+  codebase: '可编译的代码工程',
+  runbook: '部署与运维手册',
+}
+
+function StagePlaybook({ detail }: { detail: StageDetail }) {
+  const { definition, materials, stage } = detail
+  const upstream = definition.requiredUpstream
+    .map((key) => STAGE_TITLES[key] ?? key)
+    .join('、')
+  const artifacts = (definition.artifactTypes ?? [])
+    .map((type) => ARTIFACT_LABELS[type] ?? type)
+    .join('、')
+  const hasUpstream = definition.requiredUpstream.length > 0
+
+  return (
+    <details className="playbook">
+      <summary>运行这个阶段会发生什么</summary>
+      <ol>
+        <li>
+          <strong>校验门禁：</strong>
+          {hasUpstream ? `上游「${upstream}」必须已批准` : '本阶段没有上游，可以最先运行'}
+          ；存在未回答的阻塞问题时不允许运行。
+        </li>
+        <li>
+          <strong>组装输入：</strong>
+          项目简报 + {hasUpstream ? '上游已批准产物' : '目标与约束'} + 本阶段材料（已上传{' '}
+          {materials.length} 份）+ 已回答的问题 + 你填的补充指令。
+        </li>
+        <li>
+          <strong>生成产物：</strong>
+          交给「生成产物」角色的模型，产出{artifacts || '本阶段产物'}，连同图表与追溯关系一起落库；
+          信息不足时变成待回答问题，而不是编造。
+        </li>
+        {definition.key === 'implementation' && (
+          <li>
+            <strong>落盘校验：</strong>
+            文件写入导出目录并运行 <code>tsc --noEmit</code>，类型错误会转成高危评审问题要求返修。
+          </li>
+        )}
+        <li>
+          <strong>回收结果：</strong>
+          有阻塞问题 → 回到「待回答」，答完重跑；否则 → 「待批准」。
+          批准后才作为下游依据，同时下游已批准阶段会被标记为「已过期」。
+        </li>
+      </ol>
+      {stage.status === 'approved' && (
+        <p className="playbook-hint">当前已批准：再次运行会生成新版本，并让下游阶段过期。</p>
+      )}
+    </details>
+  )
+}
+
 /* ---------- 阶段详情整板 ---------- */
 
 export default function StageDetailPanel({ projectId, detail, onRefresh, onNavigateStage }: StageActionsProps) {
@@ -353,6 +412,7 @@ export default function StageDetailPanel({ projectId, detail, onRefresh, onNavig
           <span>必须覆盖：{definition.requiredSlots.join('、')}</span>
           <span>质量检查：{definition.qualityChecks.join('；')}</span>
         </div>
+        <StagePlaybook detail={detail} />
       </div>
 
       <ActionBar projectId={projectId} detail={detail} onRefresh={onRefresh} onNavigateStage={onNavigateStage} />

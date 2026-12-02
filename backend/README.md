@@ -53,7 +53,7 @@
 cd backend
 npm install
 Copy-Item .env.example .env
-npm run seed      # 可选：创建一个“校园二手交易平台”样例项目
+npm run seed      # 可选：创建一个“在线考试系统”样例项目
 npm run dev       # http://127.0.0.1:3001
 ```
 
@@ -63,8 +63,12 @@ npm run dev       # http://127.0.0.1:3001
 Invoke-RestMethod http://127.0.0.1:3001/api/health
 ```
 
-默认 `LLM_MODE=mock`，不调用外部模型，所有阶段都能跑通。要接真实模型，编辑 `.env`：
+默认 `LLM_MODE=mock`，不调用外部模型，所有阶段都能跑通。
 
+> 每个环境变量的默认值、六个阶段各自的输入/产物/门禁、以及「演示模式」与真实模型的差别，
+> 见 [`docs/architecture/env-and-stages.md`](../docs/architecture/env-and-stages.md)。
+
+要接真实模型，编辑 `.env`：
 ```ini
 LLM_MODE=openai
 OPENAI_API_KEY=你的 key

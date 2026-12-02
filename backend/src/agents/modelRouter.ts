@@ -79,12 +79,6 @@ export function providerOf(baseURL: string): string {
   return host;
 }
 
-function maskKey(apiKey: string): string {
-  if (!apiKey) return '(未配置)';
-  if (apiKey.length <= 8) return '****';
-  return `${apiKey.slice(0, 4)}…${apiKey.slice(-4)}`;
-}
-
 export interface RoleModelRouterOptions {
   /** 便于测试注入假客户端，生产环境不传 */
   clientFactory?: (config: { apiKey: string; baseURL: string }) => OpenAI;
@@ -214,7 +208,7 @@ export class RoleModelRouter implements ModelRouter {
       for (const role of AGENT_ROLES) {
         if (!routing[role].apiKey) {
           warnings.push(
-            `角色 ${role} 未配置 API Key（${maskKey(routing[role].apiKey)}），调用时会返回 503 LLM_NOT_CONFIGURED。`,
+            `角色 ${role} 未配置 API Key，调用时会返回 503 LLM_NOT_CONFIGURED。`,
           );
         }
       }

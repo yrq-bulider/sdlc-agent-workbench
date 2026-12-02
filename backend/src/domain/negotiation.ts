@@ -1,13 +1,10 @@
 import { z } from 'zod';
-import type { StageKey } from './stages';
 
 /**
  * 协商（negotiation）：下游阶段发现上游产物缺口时，不直接改上游文档，
  * 而是提出变更请求 → 上游 Agent 给出补充草案 → 人工确认后才升版（ADR C2）。
  * 设计见 docs/architecture/agent-collaboration.md 第 5 节。
  */
-
-export type NegotiationDecision = 'accept' | 'counter' | 'clarify';
 
 /** 需求补充动作：只允许增量修改，天然避免整篇重写覆盖人工编辑 */
 export const RequirementOperationSchema = z.discriminatedUnion('op', [
@@ -44,14 +41,3 @@ export const NegotiationResponseSchema = z.object({
 });
 
 export type NegotiationResponse = z.infer<typeof NegotiationResponseSchema>;
-
-/** change_requests.status 在协商场景下的取值 */
-export type NegotiationStatus = 'proposed' | 'answered' | 'applied' | 'rejected';
-
-export interface NegotiationTurn {
-  threadId: string;
-  changeRequestId: string;
-  projectId: string;
-  originStage: StageKey;
-  targetStage: StageKey;
-}

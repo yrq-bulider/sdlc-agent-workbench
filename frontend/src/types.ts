@@ -145,6 +145,8 @@ export interface StageDefinition {
   title: string
   description: string
   requiredUpstream: StageKey[]
+  /** 本阶段产物的类型（feasibility / srs / design / test-plan / codebase / runbook） */
+  artifactTypes: string[]
   requiredSlots: string[]
   qualityChecks: string[]
 }
@@ -414,12 +416,6 @@ export interface RecheckResult {
 }
 
 export interface ProjectDetail {
-  project: Project
-  stages: Stage[]
-  progress: { approved: number; total: number; percent: number }
-}
-
-export interface ProjectListItem {
   project: Project
   stages: Stage[]
   progress: { approved: number; total: number; percent: number }

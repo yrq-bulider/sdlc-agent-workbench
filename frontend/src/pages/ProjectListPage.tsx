@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { api } from '../api'
-import type { ProjectListItem } from '../types'
+import type { ProjectDetail } from '../types'
 import { STAGE_ORDER } from '../types'
 import { EmptyState, ErrorBox, Spinner, formatTime, useToast } from '../components/ui'
 
@@ -14,7 +14,7 @@ function stageDotClass(status: string): string {
 }
 
 export default function ProjectListPage() {
-  const [items, setItems] = useState<ProjectListItem[] | null>(null)
+  const [items, setItems] = useState<ProjectDetail[] | null>(null)
   const [error, setError] = useState<unknown>(null)
   const toast = useToast()
   const navigate = useNavigate()
