@@ -15,6 +15,7 @@ export function buildSystemPrompt(definition: StageDefinition): string {
     '5. 每个设计/测试产物要写 sourceRefs，并用 traceLinks 建立与上游需求的追溯关系。',
     '6. 如果发现需求缺口，输出 blocking=true 的问题，并说明影响。',
     '7. 如果输入中含 review，说明这是返修轮次：必须逐条处理 review.issues 中的问题，在 summary 中说明处理方式，只改必要部分，保持已有 ID 稳定。',
+    '8. 如果你发现的是上游（通常是需求）文档本身的缺失，不要在本阶段编造上游内容：写进 changeRequests，系统会开启与上游 Agent 的协商，由人工确认后才升版。',
     '',
     `本阶段必须覆盖：${definition.requiredSlots.join('、')}。`,
     `质量检查：${definition.qualityChecks.join('；')}。`,
@@ -93,7 +94,14 @@ export function buildUserPrompt(input: StageInput): string {
         ],
         assumptions: [{ id: 'A-001', text: '假设', impact: '影响', source: '来源' }],
         traceLinks: [{ from: 'UC-01', to: 'FR-001', relation: 'realizes' }],
-        changeRequests: [],
+        changeRequests: [
+          {
+            id: 'CR-001',
+            description: '要求上游补充的内容',
+            reason: '为什么需要补充',
+            suggestedScope: ['NFR-004'],
+          },
+        ],
         selfCheck: [{ id: 'C-001', label: '检查项', passed: true }],
         sourceRefs: ['FR-001'],
       },

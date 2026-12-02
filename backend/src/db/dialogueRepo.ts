@@ -15,6 +15,7 @@ interface ThreadRow {
   id: string;
   project_id: string;
   stage_key: string;
+  target_stage: string | null;
   type: string;
   status: string;
   round: number;
@@ -59,6 +60,7 @@ function mapThread(row: ThreadRow): DialogueThread {
     id: row.id,
     projectId: row.project_id,
     stageKey: row.stage_key as StageKey,
+    targetStage: (row.target_stage as StageKey | null) ?? null,
     type: row.type as ThreadType,
     status: row.status as ThreadStatus,
     round: Number(row.round),
@@ -106,6 +108,7 @@ export class DialogueRepo {
   createThread(input: {
     projectId: string;
     stageKey: StageKey;
+    targetStage?: StageKey | null;
     type: ThreadType;
     subject?: string;
     artifactId?: string | null;
@@ -116,13 +119,14 @@ export class DialogueRepo {
     this.db.raw
       .prepare(
         `INSERT INTO dialogue_threads
-          (id, project_id, stage_key, type, status, round, max_rounds, subject, artifact_id, summary, summary_until_seq, created_at, updated_at)
-         VALUES (?, ?, ?, ?, 'open', 0, ?, ?, ?, '', 0, ?, ?)`,
+          (id, project_id, stage_key, target_stage, type, status, round, max_rounds, subject, artifact_id, summary, summary_until_seq, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, 'open', 0, ?, ?, ?, '', 0, ?, ?)`,
       )
       .run(
         id,
         input.projectId,
         input.stageKey,
+        input.targetStage ?? null,
         input.type,
         input.maxRounds ?? 2,
         input.subject ?? '',
@@ -159,6 +163,53 @@ export class DialogueRepo {
       )
       .all(...params) as unknown as ThreadRow[];
     return rows.map(mapThread);
+  }
+
+  /** 按类型/状态/被请求方过滤，供门禁与协商列表使用 */
+  findThreads(
+    projectId: string,
+    filter: { type?: ThreadType; status?: ThreadStatus; targetStage?: StageKey } = {},
+  ): DialogueThread[] {
+    const conditions = ['project_id = ?'];
+    const params: string[] = [projectId];
+    if (filter.type) {
+      conditions.push('type = ?');
+      params.push(filter.type);
+    }
+    if (filter.status) {
+      conditions.push('status = ?');
+      params.push(filter.status);
+    }
+    if (filter.targetStage) {
+      conditions.push('target_stage = ?');
+      params.push(filter.targetStage);
+    }
+    const rows = this.db.raw
+      .prepare(
+        `SELECT * FROM dialogue_threads
+         WHERE ${conditions.join(' AND ')}
+         ORDER BY created_at ASC`,
+      )
+      .all(...params) as unknown as ThreadRow[];
+    return rows.map(mapThread);
+  }
+
+  /**
+   * 升级仲裁的线程是否已被裁决。
+   * 裁决 = 仲裁 Agent 的 verdict，或人工的 accept（人可以直接采纳某一方意见）。
+   */
+  hasResolution(threadId: string): boolean {
+    const row = this.db.raw
+      .prepare(
+        `SELECT COUNT(*) AS total FROM agent_messages
+         WHERE thread_id = ?
+           AND (kind = 'verdict' OR (kind = 'accept' AND from_agent IN ('human', 'arbitrator')))
+           AND seq > COALESCE((
+             SELECT MAX(seq) FROM agent_messages WHERE thread_id = ? AND kind = 'escalate'
+           ), 0)`,
+      )
+      .get(threadId, threadId) as unknown as { total: number };
+    return Number(row.total) > 0;
   }
 
   updateThread(

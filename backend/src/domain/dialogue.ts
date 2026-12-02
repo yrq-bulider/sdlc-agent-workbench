@@ -40,6 +40,8 @@ export interface DialogueThread {
   id: string;
   projectId: string;
   stageKey: StageKey;
+  /** 协商线程的被请求方（如设计要求需求补充时 = requirements）；评审线程为 null */
+  targetStage: StageKey | null;
   type: ThreadType;
   status: ThreadStatus;
   round: number;

@@ -15,6 +15,7 @@
 - 追溯图、变更影响分析、下游 `stale` 标记；
 - 多智能体对话内核：对话线程、消息表、最近 10 条滑动窗口、超窗滚动摘要压缩；
 - 评审回环：`proposal → critique → revision → … → accept / escalate`，默认只记录、可按需开启语义评审与返修；
+- 需求协商：设计发现需求缺口时提出变更请求，需求 Agent 给出补充草案，人工确认后才升版并标记下游 `stale`；
 - 语义评审 Agent：独立评审模型，只出问题清单不改稿；规则有 high 问题时跳过模型（省钱且避免误导）；
 - 对话只读回放接口（线程列表、线程详情、窗口与全量消息）；
 - JSON / Markdown 导出。
@@ -87,6 +88,7 @@ backend/
       llmAgent.ts           # OpenAI 兼容调用
       agentRunner.ts        # 模式选择 + 输出校验
       reviewerAgent.ts      # 语义评审 Agent（mock / LLM，只出问题不改稿）
+      requirementResponder.ts # 需求协商应答 Agent（只出补充草案，不改文档）
       jsonContent.ts        # 模型 JSON 容错解析
       normalize.ts          # 模型输出归一化
       playbooks.ts          # 系统提示词 / 输出结构
@@ -96,12 +98,14 @@ backend/
       dialogueWindow.ts     # 对话窗口、滚动摘要压缩
       reviewer.ts           # 确定性评审规则
       reviewLoop.ts         # 评审回环：critique → revision → accept / escalate
+      negotiation.ts        # 需求协商：变更请求 → 补充草案 → 人工确认 → 升版
       impactAnalyzer.ts     # 追溯图影响分析
       markdown.ts           # 文档块 -> Markdown
     routes/                 # REST API
   tests/api.test.ts         # 全流程 API 测试
   tests/dialogue.test.ts    # 对话窗口、压缩、回放接口
   tests/reviewLoop.test.ts  # 评审回环：返修、升级、降级
+  tests/negotiation.test.ts # 需求协商：开线程、应答、确认升版、拒绝、裁决门禁
 ```
 
 ## 核心流程
@@ -172,6 +176,10 @@ backend/
 | GET | `/api/projects/:id/export/markdown` | 导出合并 Markdown |
 | GET | `/api/projects/:id/dialogue` | 对话线程列表，可按 `stage`、`type` 过滤 |
 | GET | `/api/threads/:id` | 线程详情：摘要、窗口消息、全量消息 |
+| GET | `/api/projects/:id/negotiations` | 协商列表：线程 + 对应变更请求 |
+| POST | `/api/threads/:id/respond` | 让上游 Agent 应答协商，产出补充草案（不落版） |
+| POST | `/api/change-requests/:id/confirm` | 人工确认，body `{accept, comment}`；采纳才升版 |
+| POST | `/api/threads/:id/resolve` | 人工裁决升级仲裁的线程，body `{verdict, comment}` |
 | GET | `/api/runs/:id` | 单次运行记录（输入/输出/耗时） |
 
 ### 常见 409 错误码
@@ -183,6 +191,9 @@ backend/
 | `UPSTREAM_EMPTY` | 上游阶段没有已批准产物 |
 | `NO_ARTIFACTS` | 本阶段没有可批准产物 |
 | `UNRESOLVED_REVIEW_ISSUES` | 有高优先级评审问题，不能批准 |
+| `PENDING_NEGOTIATION` | 本阶段被要求补充，协商尚未确认/拒绝 |
+| `ESCALATED_UNRESOLVED` | 有升级仲裁的线程还没裁决 |
+| `NO_RESPONSE` | 协商还没应答（或应答是 clarify），不能确认升版 |
 | `ANSWER_REQUIRED` | 回答为空且未使用默认值 |
 
 ## 用 PowerShell 跑一遍
@@ -300,13 +311,15 @@ npm test
 - 立项 → 需求 → 设计（blocking 问题 → 回答 → 重跑）→ 测试 → 追溯 → 变更 → 导出；
 - 人工编辑创建新版本、恢复旧版本；
 - 评审对话：record 模式记录 proposal / accept，full 模式跑通 critique → revision → accept；
-- 确定性 high 问题跳过语义评审、轮次用尽升级仲裁、评审模型故障降级。
+- 确定性 high 问题跳过语义评审、轮次用尽升级仲裁、评审模型故障降级；
+- 需求协商：设计提出变更 → 需求应答（不落版）→ 人工确认升版 v2 → 下游 stale；
+- 协商拒绝不升版、重复运行不重复开线程、`clarify` 不能确认、升级仲裁必须裁决才能批准。
 
 ## 当前未做（下一步）
 
-- 仲裁 Agent 的实际裁决与人工确认落地（当前只到 `escalate` 消息）；
-- 设计 ↔ 需求协商与需求自动升版；
+- 仲裁 Agent 的实际裁决建议（当前只有人工裁决入口 `resolve`，F5 补 Agent）；
 - Autopilot 作业层（断点续跑、干预邮箱）、阶段锚定与编码 Agent；
+- 多模型路由（按角色分配生成 / 评审 / 仲裁模型，F6）；
 - SSE/WebSocket 流式输出（目前 `run` 是同步返回，前端可轮询 `GET /api/runs/:id`）；
 - DOCX / PDF / XLSX 导出（当前是 JSON + Markdown）；
 - 用户认证、多租户、权限；

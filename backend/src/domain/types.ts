@@ -1,4 +1,5 @@
 import type { Block, DiagramDraft, QuestionDraft, TraceLink } from './schemas';
+import type { NegotiationResponse } from './negotiation';
 import type { StageKey, StageStatus } from './stages';
 
 export interface Project {
@@ -114,7 +115,14 @@ export interface ChangeRequest {
   description: string;
   reason: string | null;
   impact: ImpactResult | null;
-  status: 'analyzed' | 'applied' | 'cancelled';
+  /** manual=人工提出；agent=下游阶段在协商中提出 */
+  source: 'manual' | 'agent';
+  originStage: StageKey | null;
+  /** 协商线程；人工变更请求没有线程 */
+  threadId: string | null;
+  /** 需求 Agent 给出的补充草案（确认前不落版） */
+  response: NegotiationResponse | null;
+  status: 'analyzed' | 'proposed' | 'answered' | 'applied' | 'rejected' | 'cancelled';
   createdAt: string;
   updatedAt: string;
 }
