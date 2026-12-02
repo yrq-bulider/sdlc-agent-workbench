@@ -239,4 +239,22 @@ CREATE TABLE IF NOT EXISTS interventions (
 
 CREATE INDEX IF NOT EXISTS idx_interventions_project
   ON interventions(project_id, status, created_at);
+
+-- 阶段材料：用户上传的时序图 / 需求草稿 / 接口文档 / 样例代码，作为该阶段的输入依据
+CREATE TABLE IF NOT EXISTS stage_materials (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  stage_key TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  filename TEXT NOT NULL,
+  mime_type TEXT NOT NULL DEFAULT '',
+  size INTEGER NOT NULL DEFAULT 0,
+  -- 二进制原始文件的相对路径；纯文本材料可以为空
+  storage_path TEXT,
+  text_content TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_materials_stage
+  ON stage_materials(project_id, stage_key, created_at);
 `;

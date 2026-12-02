@@ -29,6 +29,7 @@ export function buildSystemPrompt(definition: StageDefinition): string {
     '7. 如果输入中含 review，说明这是返修轮次：必须逐条处理 review.issues 中的问题，在 summary 中说明处理方式，只改必要部分，保持已有 ID 稳定。',
     '8. 如果你发现的是上游（通常是需求）文档本身的缺失，不要在本阶段编造上游内容：写进 changeRequests，系统会开启与上游 Agent 的协商，由人工确认后才升版。',
     '9. 如果输入中含 inference（mode=reverse），说明本阶段产物由下游锚点产物反推得到：必须以 inference.sources 为依据，逐条标注可追溯的来源；依据中没有的事实不得写入，只能作为 assumptions 并说明需人工确认。',
+    '10. 如果输入中含 materials（用户上传的阶段材料），这些是人工给定的输入依据：必须在产物中体现其内容（例如时序图中的参与对象与消息顺序要落到设计里），不得与其冲突；材料未覆盖的部分可以按阶段模板补齐，但要在 assumptions 中标注"由智能体补齐、需人工确认"。',
     ...(definition.key === 'implementation' ? IMPLEMENTATION_CONTRACT : []),
     '',
     `本阶段必须覆盖：${definition.requiredSlots.join('、')}。`,

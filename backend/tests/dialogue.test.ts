@@ -161,7 +161,7 @@ describe('dialogue api', () => {
     expect(list.statusCode).toBe(200);
     const body = list.json();
     expect(body.items).toHaveLength(1);
-    expect(body.items[0].id).toBe(thread.id);
+    expect(body.items[0].thread.id).toBe(thread.id);
     expect(body.items[0].messageCount).toBe(14); // 12 条消息 + 2 条压缩占位
     expect(body.items[0].windowSize).toBe(10);
     expect(body.items[0].compactedCount).toBe(2);

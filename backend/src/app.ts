@@ -26,6 +26,7 @@ import {
 } from './agents/requirementResponder';
 import { LlmArbitrator, MockArbitrator, type Arbitrator } from './agents/arbitrator';
 import { DialogueRepo } from './db/dialogueRepo';
+import { MaterialRepo } from './db/materialRepo';
 import { DeterministicCompressor, DialogueWindow } from './services/dialogueWindow';
 import { ImpactAnalyzer } from './services/impactAnalyzer';
 import { NegotiationService } from './services/negotiation';
@@ -52,6 +53,7 @@ import { anchoringRoutes } from './routes/anchoring';
 import { autopilotRoutes } from './routes/autopilot';
 import { interventionRoutes } from './routes/interventions';
 import { codegenRoutes } from './routes/codegen';
+import { materialRoutes } from './routes/materials';
 
 export interface BuildAppOptions {
   dbPath?: string;
@@ -59,6 +61,8 @@ export interface BuildAppOptions {
   logger?: boolean | Record<string, unknown>;
   /** 代码落盘根目录；测试传临时目录，避免污染仓库 */
   codegenRoot?: string;
+  /** 阶段材料落盘根目录；测试传临时目录，避免污染仓库 */
+  uploadsRoot?: string;
 }
 
 export interface BuiltApp {
@@ -98,6 +102,10 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
   const reviews = new ReviewRepo(db);
   const changes = new ChangeRepo(db);
   const dialogue = new DialogueRepo(db);
+  const materials = new MaterialRepo(
+    db,
+    options.uploadsRoot ? { rootDir: options.uploadsRoot } : {},
+  );
   const modelRouter = new RoleModelRouter(config);
   const llmAvailable = config.llmMode === 'openai' && Boolean(config.openai.apiKey);
   const dialogueWindow = new DialogueWindow(
@@ -146,6 +154,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
     reviews,
     changes,
     dialogue,
+    materials,
     dialogueWindow,
     agentRunner,
     modelRouter,
@@ -177,6 +186,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
     impactAnalyzer,
     dialogue,
     dialogueWindow,
+    materials,
     semanticReviewer,
     negotiation,
     interventions,
@@ -196,7 +206,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
 
   const app = Fastify({
     logger: options.logger ?? defaultLogger(config),
-    bodyLimit: 2 * 1024 * 1024,
+    bodyLimit: 8 * 1024 * 1024,
   });
 
   await app.register(cors, {
@@ -220,7 +230,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
       });
     }
 
-    const fastifyError = error as Error & { validation?: unknown };
+    const fastifyError = error as Error & { validation?: unknown; code?: string };
     if (fastifyError.validation) {
       return reply.status(400).send({
         error: {
@@ -228,6 +238,12 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
           message: '请求参数不合法',
           details: fastifyError.validation,
         },
+      });
+    }
+    // 声明了 application/json 但没带 body：属于客户端请求错误，不该报 500
+    if (fastifyError.code === 'FST_ERR_CTP_EMPTY_JSON_BODY') {
+      return reply.status(400).send({
+        error: { code: 'VALIDATION_ERROR', message: '请求体为空，请发送 {} 或具体字段' },
       });
     }
 
@@ -287,6 +303,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
   await autopilotRoutes(app, ctx);
   await interventionRoutes(app, ctx);
   await codegenRoutes(app, ctx);
+  await materialRoutes(app, ctx);
 
   app.addHook('onClose', async () => {
     db.close();

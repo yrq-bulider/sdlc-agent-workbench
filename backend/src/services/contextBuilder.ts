@@ -15,6 +15,8 @@ export interface BuildStageInputOptions {
   instruction?: string;
   changeRequest?: { id: string; description: string };
   inference?: StageInputInference;
+  /** 用户上传的阶段材料，作为本阶段生成依据 */
+  materials?: Array<{ filename: string; kind: string; text: string }>;
 }
 
 export function buildStageInput(options: BuildStageInputOptions): StageInput {
@@ -56,5 +58,6 @@ export function buildStageInput(options: BuildStageInputOptions): StageInput {
     },
     ...(options.changeRequest ? { changeRequest: options.changeRequest } : {}),
     ...(options.inference ? { inference: options.inference } : {}),
+    ...(options.materials && options.materials.length > 0 ? { materials: options.materials } : {}),
   };
 }
